@@ -1,15 +1,21 @@
 from dataclasses import dataclass
 
+from lxml import etree
 from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
+
+# XML forbids U+0000 in a document, so it never occurs in parsed text and can mark
+# where a child element splits an element's text into gaps.
+_GAP_SEPARATOR = "\0"
 
 
 @dataclass(frozen=True, slots=True)
 class Boundary:
     """A place between two code points of one spine document's tree.
 
-    Gap 0 is the element's text before its first child node, and gap i is the tail
-    of its i-th child node. Child nodes include comments and processing instructions,
-    because their tails hold text. The offset counts code points of that gap's raw text.
+    Gap i of an element is its text between its i-th and (i+1)-th child elements, so an
+    element with n child elements has n + 1 gaps. Comments and processing instructions do
+    not split a gap: the text on their two sides belongs to the same gap. The offset counts
+    code points into that gap's joined text.
     """
 
     element: _Element
@@ -18,13 +24,22 @@ class Boundary:
 
 
 def local_name(element: _Element) -> str:
-    raise NotImplementedError
+    return etree.QName(element).localname
+
+
+def namespace(element: _Element) -> str | None:
+    return etree.QName(element).namespace
 
 
 def element_children(element: _Element) -> tuple[_Element, ...]:
     """Child elements only, without comments or processing instructions."""
-    raise NotImplementedError
+    return tuple(element.iterchildren(etree.Element))
 
 
-def gap_text(element: _Element, gap: int) -> str:
-    raise NotImplementedError
+def gap_texts(element: _Element) -> tuple[str, ...]:
+    """The text of each gap of an element, one more than it has child elements."""
+    elements = set(element_children(element))
+    pieces = [
+        (_GAP_SEPARATOR if child in elements else "") + (child.tail or "") for child in element
+    ]
+    return tuple((element.text or "").join(["", "".join(pieces)]).split(_GAP_SEPARATOR))
