@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import Enum
+from functools import total_ordering
 
 
 class LocationError(Exception):
@@ -18,6 +19,7 @@ class EpubError(LocationError):
     pass
 
 
+@total_ordering
 class Confidence(Enum):
     EXACT = 4
     ADJUSTED = 3
