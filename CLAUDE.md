@@ -3,7 +3,7 @@
 A standalone Python library: it takes an EPUB as bytes and answers position questions about it (resolving KOReader xpointers, computing character offsets). It knows nothing about any application that uses it.
 
 - Source: `src/crossbill_location/`. Tests: `tests/`.
-- Tooling: uv, ruff, pyright (strict), pytest, jscpd.
+- Tooling: uv, ruff, pyright (strict), import-linter, pytest, jscpd.
 
 ## Make targets
 
@@ -11,7 +11,7 @@ A standalone Python library: it takes an EPUB as bytes and answers position ques
 |---|---|
 | `make check` | Everything CI runs: `format-check`, `lint`, `test`, `duplication-check` |
 | `make test` | pytest |
-| `make lint` | `ruff check` and pyright |
+| `make lint` | `ruff check`, pyright and `lint-imports` (the module dependency contracts in `pyproject.toml`) |
 | `make format` | `ruff format` |
 | `make format-check` | `ruff format --check` |
 | `make duplication-check` | jscpd against the threshold in `.jscpd.json` |

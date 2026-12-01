@@ -10,9 +10,10 @@ check: format-check lint test duplication-check ## Run everything CI runs
 test: ## Run tests
 	uv run pytest
 
-lint: ## Run ruff linter and pyright type checker
+lint: ## Run ruff linter, pyright type checker and import-linter contracts
 	uv run ruff check .
 	uv run pyright
+	uv run lint-imports
 
 format: ## Format code with ruff
 	uv run ruff format .

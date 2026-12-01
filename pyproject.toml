@@ -17,6 +17,7 @@ dev = [
   "pyright[nodejs]>=1.1.398",
   "pytest>=9.0.3",
   "types-lxml>=2026.2.16",
+  "import-linter>=2.17",
 ]
 
 [build-system]
@@ -75,3 +76,52 @@ pythonpath = ["tests"]
 addopts = ["--import-mode=importlib", "-ra"]
 strict = true
 filterwarnings = ["error"]
+
+[tool.importlinter]
+root_packages = ["crossbill_location"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "layers"
+name = "Codecs over hub over offset index over readers, results at the bottom"
+type = "layers"
+layers = [
+  "crossbill_location.xpoint",
+  "crossbill_location._hub",
+  "crossbill_location._offsets",
+  "crossbill_location._epub | crossbill_location._parse | crossbill_location._tree",
+  "crossbill_location._result",
+]
+
+[[tool.importlinter.contracts]]
+id = "codecs-use-the-hub"
+name = "A codec reaches the book only through the hub"
+type = "forbidden"
+source_modules = ["crossbill_location.xpoint"]
+forbidden_modules = [
+  "crossbill_location._epub",
+  "crossbill_location._parse",
+  "crossbill_location._offsets",
+]
+allow_indirect_imports = "true"
+
+[[tool.importlinter.contracts]]
+id = "offsets-read-trees-only"
+name = "The offset index works on trees, not on archives or bytes"
+type = "forbidden"
+source_modules = ["crossbill_location._offsets"]
+forbidden_modules = ["crossbill_location._epub", "crossbill_location._parse"]
+allow_indirect_imports = "true"
+
+[[tool.importlinter.contracts]]
+id = "lxml-boundary"
+name = "Only the EPUB reader, the parser and the tree module import lxml"
+type = "forbidden"
+source_modules = [
+  "crossbill_location.xpoint",
+  "crossbill_location._hub",
+  "crossbill_location._offsets",
+  "crossbill_location._result",
+]
+forbidden_modules = ["lxml"]
+allow_indirect_imports = "true"
