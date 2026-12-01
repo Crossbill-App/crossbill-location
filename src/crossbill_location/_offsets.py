@@ -5,9 +5,14 @@ from enum import Enum, auto
 from itertools import accumulate, chain, groupby
 from typing import Self
 
-from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
-
-from crossbill_location._tree import Boundary, element_children, gap_texts, local_name, namespace
+from crossbill_location._tree import (
+    Boundary,
+    Element,
+    element_children,
+    gap_texts,
+    local_name,
+    namespace,
+)
 
 _XHTML = "http://www.w3.org/1999/xhtml"
 _SVG = "http://www.w3.org/2000/svg"
@@ -87,7 +92,7 @@ class _Atom(Enum):
 
 @dataclass(frozen=True, slots=True)
 class _Text:
-    element: _Element
+    element: Element
     gap: int
     text: str
     raw: bool
@@ -95,7 +100,7 @@ class _Text:
 
 @dataclass(frozen=True, slots=True)
 class _Placed:
-    element: _Element
+    element: Element
     atom: _Atom
 
 
@@ -123,9 +128,9 @@ class _Gap:
 
 @dataclass(frozen=True, slots=True)
 class _DocumentIndex:
-    root: _Element
-    gaps: dict[_Element, tuple[_Gap, ...]]
-    placed: dict[_Element, int]
+    root: Element
+    gaps: dict[Element, tuple[_Gap, ...]]
+    placed: dict[Element, int]
     end: int
 
     def offset_of(self, boundary: Boundary) -> int:
@@ -152,7 +157,7 @@ class OffsetIndex:
         self._length = length
 
     @classmethod
-    def build(cls, documents: Sequence[_Element | None]) -> Self:
+    def build(cls, documents: Sequence[Element | None]) -> Self:
         """Index the documents in spine order. None stands for a non-document item."""
         indexes: list[_DocumentIndex | None] = []
         start = 0
@@ -183,18 +188,18 @@ def _check_position(boundary: Boundary, gap_lengths: Sequence[int]) -> None:
         raise ValueError(f"Offset {boundary.offset} is outside gap {boundary.gap}")
 
 
-def _html_name(element: _Element) -> str | None:
+def _html_name(element: Element) -> str | None:
     """The element's name when it is in the XHTML namespace or in none."""
     return local_name(element) if namespace(element) in (_XHTML, None) else None
 
 
-def _is_embedded(element: _Element) -> bool:
+def _is_embedded(element: Element) -> bool:
     return _html_name(element) in _EMBEDDED or (
         namespace(element) == _SVG and local_name(element) == "svg"
     )
 
 
-def _is_uncounted(element: _Element) -> bool:
+def _is_uncounted(element: Element) -> bool:
     return (
         _html_name(element) in _UNCOUNTED
         or element.get("hidden") is not None
@@ -202,7 +207,7 @@ def _is_uncounted(element: _Element) -> bool:
     )
 
 
-def _tokens(element: _Element, raw: bool) -> Iterator[_Token]:
+def _tokens(element: Element, raw: bool) -> Iterator[_Token]:
     """The element's contribution to the text, in document order."""
     name = _html_name(element)
     if _is_embedded(element):
@@ -282,10 +287,10 @@ def _clip(spans: Sequence[_Span], start: int, end: int) -> tuple[_Span, ...]:
     )
 
 
-def _index_document(root: _Element, start: int) -> _DocumentIndex:
+def _index_document(root: Element, start: int) -> _DocumentIndex:
     tokens = chain([_RUN_BOUNDARY], _tokens(root, raw=False), [_RUN_BOUNDARY])
-    gaps: dict[_Element, list[_Gap]] = {}
-    placed: dict[_Element, int] = {}
+    gaps: dict[Element, list[_Gap]] = {}
+    placed: dict[Element, int] = {}
     offset = start
     for token, dropped in _with_dropped_spans(tokens):
         if isinstance(token, _Text):

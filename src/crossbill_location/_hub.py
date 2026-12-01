@@ -4,13 +4,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NewType, NoReturn, final
 
-from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
-
 from crossbill_location._epub import SpineItem, read_spine
 from crossbill_location._offsets import OffsetIndex
 from crossbill_location._parse import parse_document
 from crossbill_location._result import EpubError
-from crossbill_location._tree import Boundary, element_index
+from crossbill_location._tree import Boundary, Element, element_index
 
 Offset = NewType("Offset", int)
 
@@ -89,7 +87,7 @@ class Span:
 class ParsedBook(Book):
     """The only kind of Book the library makes: its trees and their offset index."""
 
-    documents: tuple[_Element | None, ...]
+    documents: tuple[Element | None, ...]
     index: OffsetIndex
 
     @classmethod
@@ -170,7 +168,7 @@ def parsed(book: Book) -> ParsedBook:
     return book
 
 
-def _parse_spine_item(item: SpineItem) -> _Element | None:
+def _parse_spine_item(item: SpineItem) -> Element | None:
     if item.media_type not in _DOCUMENT_MEDIA_TYPES:
         return None
     try:

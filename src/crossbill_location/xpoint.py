@@ -4,11 +4,9 @@ from functools import reduce
 from itertools import chain
 from typing import Self
 
-from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
-
 from crossbill_location._hub import Book, ParsedBook, Point, Span, TreePoint, parsed
 from crossbill_location._result import Confidence, ParseError, Resolved, UnresolvedError
-from crossbill_location._tree import Boundary, child_by_name, gap_texts, local_name
+from crossbill_location._tree import Boundary, Element, child_by_name, gap_texts, local_name
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,7 +155,7 @@ def resolve_range(book: Book, value: XPointerRange) -> Resolved[Span]:
 _CRENGINE_WHITESPACE = frozenset(" \t\n\r")
 
 
-def _spine_document(book: ParsedBook, spine_index: int, value: XPointer) -> _Element:
+def _spine_document(book: ParsedBook, spine_index: int, value: XPointer) -> Element:
     if spine_index >= len(book.documents):
         raise UnresolvedError(f"{value}: the book has {len(book.documents)} spine items")
     document = book.documents[spine_index]
@@ -166,7 +164,7 @@ def _spine_document(book: ParsedBook, spine_index: int, value: XPointer) -> _Ele
     return document
 
 
-def _child(parent: _Element, step: Step, value: XPointer) -> _Element:
+def _child(parent: Element, step: Step, value: XPointer) -> Element:
     child = child_by_name(parent, step.name, step.index)
     if child is None:
         raise UnresolvedError(
@@ -175,7 +173,7 @@ def _child(parent: _Element, step: Step, value: XPointer) -> _Element:
     return child
 
 
-def _boundary(element: _Element, value: XPointer) -> tuple[Boundary, Confidence]:
+def _boundary(element: Element, value: XPointer) -> tuple[Boundary, Confidence]:
     match value.tail:
         case None | ElementOffset(0):
             return Boundary(element, 0, 0), Confidence.EXACT
@@ -186,7 +184,7 @@ def _boundary(element: _Element, value: XPointer) -> tuple[Boundary, Confidence]
 
 
 def _text_boundary(
-    element: _Element, node: int, offset: int, value: XPointer
+    element: Element, node: int, offset: int, value: XPointer
 ) -> tuple[Boundary, Confidence]:
     text_nodes = _crengine_text_nodes(element)
     if node > len(text_nodes):
@@ -198,7 +196,7 @@ def _text_boundary(
     return Boundary(element, gap, len(text)), Confidence.ADJUSTED
 
 
-def _crengine_text_nodes(element: _Element) -> tuple[tuple[int, str], ...]:
+def _crengine_text_nodes(element: Element) -> tuple[tuple[int, str], ...]:
     """The gaps crengine keeps as text nodes, with their gap index.
 
     crengine drops an empty gap and a whitespace-only gap before the first child element,
@@ -211,7 +209,7 @@ def _crengine_text_nodes(element: _Element) -> tuple[tuple[int, str], ...]:
     )
 
 
-def _in_pre(element: _Element) -> bool:
+def _in_pre(element: Element) -> bool:
     return any(local_name(node) == "pre" for node in chain([element], element.iterancestors()))
 
 

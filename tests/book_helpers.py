@@ -1,9 +1,8 @@
 from epub_archive import ManifestItem, epub_archive
-from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
 from tree_helpers import element_by_id
 
 from crossbill_location._hub import Book, ParsedBook, TreePoint, parsed
-from crossbill_location._tree import Boundary
+from crossbill_location._tree import Boundary, Element
 
 XHTML = "http://www.w3.org/1999/xhtml"
 
@@ -26,7 +25,7 @@ def book(*bodies: str) -> ParsedBook:
     return parsed(Book.from_bytes(epub(*bodies)))
 
 
-def root(book: ParsedBook, spine_index: int = 0) -> _Element:
+def root(book: ParsedBook, spine_index: int = 0) -> Element:
     document = book.documents[spine_index]
     assert document is not None
     return document

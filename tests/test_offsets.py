@@ -1,19 +1,18 @@
 from itertools import pairwise
 
 import pytest
-from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
 from tree_helpers import boundaries_in_order, element_by_id
 
 from crossbill_location._offsets import OffsetIndex
 from crossbill_location._parse import parse_document
-from crossbill_location._tree import Boundary, gap_texts
+from crossbill_location._tree import Boundary, Element, gap_texts
 
 XHTML = "http://www.w3.org/1999/xhtml"
 SVG = "http://www.w3.org/2000/svg"
 MATHML = "http://www.w3.org/1998/Math/MathML"
 
 
-def document(markup: str) -> _Element:
+def document(markup: str) -> Element:
     """An XHTML document around markup that is wrapped in body unless it has its own."""
     content = markup if markup.startswith(("<head", "<body")) else f"<body>{markup}</body>"
     return parse_document(f'<html xmlns="{XHTML}">{content}</html>'.encode())
