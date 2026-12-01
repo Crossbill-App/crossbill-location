@@ -1,8 +1,13 @@
+from collections.abc import Iterator
+from itertools import pairwise
+
 import pytest
+from lxml import etree
 from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
 
 from crossbill_location._offsets import OffsetIndex
 from crossbill_location._parse import parse_document
+from crossbill_location._tree import Boundary, element_children, gap_texts
 
 XHTML = "http://www.w3.org/1999/xhtml"
 SVG = "http://www.w3.org/2000/svg"
@@ -131,3 +136,183 @@ def test_embedded_element_and_its_content_count_zero(element: str) -> None:
 )
 def test_clause_counts(markup: str, count: int) -> None:
     assert length(markup) == count
+
+
+def element_by_id(root: _Element, element_id: str) -> _Element:
+    return next(element for element in root.iter(etree.Element) if element.get("id") == element_id)
+
+
+def gap_offsets(markup: str, element_id: str, gap: int) -> list[int]:
+    """The offset of every position in one gap, from its start to its end."""
+    root = document(markup)
+    index = OffsetIndex.build([root])
+    element = element_by_id(root, element_id)
+    positions = range(len(gap_texts(element)[gap]) + 1)
+    return [index.offset_of(0, Boundary(element, gap, position)) for position in positions]
+
+
+@pytest.mark.parametrize(
+    ("markup", "element_id", "gap", "expected"),
+    [
+        pytest.param('<p id="p">Hello</p>', "p", 0, [0, 1, 2, 3, 4, 5], id="plain text"),
+        pytest.param(
+            '<p id="p">a   b</p>', "p", 0, [0, 1, 2, 2, 2, 3], id="first space carries the one"
+        ),
+        pytest.param(
+            '<p id="p">  a  </p>', "p", 0, [0, 0, 0, 1, 1, 1], id="edge spaces carry none"
+        ),
+        pytest.param(
+            '<p id="p">a <b id="b"> b</b></p>', "p", 0, [0, 1, 2], id="sequence across elements"
+        ),
+        pytest.param(
+            '<p>a <b id="b"> b</b></p>', "b", 0, [2, 2, 3], id="later gap starts after the space"
+        ),
+        pytest.param('<p id="p">a <b> </b></p>', "p", 0, [0, 1, 1], id="sequence at run end"),
+        pytest.param('<p id="p">a<br/>b</p>', "p", 0, [0, 1], id="before br"),
+        pytest.param('<p id="p">a<br/>b</p>', "p", 1, [2, 3], id="after br"),
+        pytest.param('<p id="p">a <img/> b</p>', "p", 0, [0, 1, 2], id="before image"),
+        pytest.param('<p id="p">a <img/> b</p>', "p", 1, [2, 3, 4], id="after image"),
+        pytest.param(
+            '<body id="body"><p>a</p>\n  <p>b</p></body>',
+            "body",
+            1,
+            [1, 1, 1, 1],
+            id="whitespace between blocks",
+        ),
+        pytest.param('<p id="p">a<!-- c -->b</p>', "p", 0, [0, 1, 2], id="comment joins a gap"),
+        pytest.param('<pre id="p">  x\n</pre>', "p", 0, [0, 1, 2, 3, 4], id="pre is identity"),
+    ],
+)
+def test_boundary_offset(markup: str, element_id: str, gap: int, expected: list[int]) -> None:
+    assert gap_offsets(markup, element_id, gap) == expected
+
+
+@pytest.mark.parametrize(
+    ("markup", "element_id", "expected"),
+    [
+        pytest.param('<p>a<script id="s">x()</script>b</p>', "s", [1, 1, 1, 1], id="script"),
+        pytest.param(
+            '<head><title id="t">T</title></head><body><p>a</p></body>', "t", [0, 0], id="head"
+        ),
+        pytest.param(
+            f'<p>a<svg xmlns="{SVG}"><text id="t">xy</text></svg>b</p>', "t", [1, 1, 1], id="svg"
+        ),
+        pytest.param(
+            '<p>a <video><p id="v">x</p></video> b</p>', "v", [2, 2], id="block inside video"
+        ),
+        pytest.param('<p>a<span id="h" hidden="">xy</span>b</p>', "h", [1, 1, 1], id="hidden"),
+        pytest.param('<p>a<br id="r">x</br>b</p>', "r", [1, 1], id="inside br is before its one"),
+    ],
+)
+def test_points_inside_uncounted_content_share_the_element_offset(
+    markup: str, element_id: str, expected: list[int]
+) -> None:
+    assert gap_offsets(markup, element_id, 0) == expected
+
+
+def test_block_end_gap_between_and_next_block_start_share_an_offset() -> None:
+    root = document('<div id="d"><p id="a">a</p><p id="b">b</p></div>')
+    index = OffsetIndex.build([root])
+
+    boundaries = [
+        Boundary(element_by_id(root, "a"), 0, 1),
+        Boundary(element_by_id(root, "d"), 1, 0),
+        Boundary(element_by_id(root, "b"), 0, 0),
+    ]
+    assert [index.offset_of(0, boundary) for boundary in boundaries] == [1, 1, 1]
+
+
+def test_second_document_starts_at_the_length_of_the_first() -> None:
+    first, second = document("<p>a</p>"), document("<p>b</p>")
+
+    assert OffsetIndex.build([first, second]).offset_of(1, Boundary(second, 0, 0)) == 1
+
+
+def test_non_document_spine_item_keeps_spine_indexes_in_place() -> None:
+    first, last = document("<p>ab</p>"), document("<p>c</p>")
+
+    assert OffsetIndex.build([first, None, last]).offset_of(2, Boundary(last, 0, 0)) == 2
+
+
+def test_end_of_document_is_its_length() -> None:
+    root = document("<p>abc</p>")
+    end = Boundary(root, len(gap_texts(root)) - 1, len(gap_texts(root)[-1]))
+
+    assert OffsetIndex.build([root]).offset_of(0, end) == 3
+
+
+def boundaries_in_order(element: _Element) -> Iterator[Boundary]:
+    children = element_children(element)
+    for gap, text in enumerate(gap_texts(element)):
+        if gap > 0:
+            yield from boundaries_in_order(children[gap - 1])
+        for position in range(len(text) + 1):
+            yield Boundary(element, gap, position)
+
+
+def test_offsets_step_by_zero_or_one_and_reach_every_integer_up_to_the_length() -> None:
+    roots = [
+        document(
+            "<h1>Title</h1><p>a  <b> b</b> c<br/>d <img src='x'/> e<!-- note --> f</p>"
+            "<pre> x\n y</pre><div>g <p>h</p> i<script>x()</script></div>"
+        ),
+        document(f"<p hidden=''>z</p><p>&#160; j <svg xmlns='{SVG}'><text>t</text></svg> k</p>"),
+    ]
+    index = OffsetIndex.build(roots)
+
+    offsets = [
+        index.offset_of(spine_index, boundary)
+        for spine_index, root in enumerate(roots)
+        for boundary in boundaries_in_order(root)
+    ]
+    assert {after - before for before, after in pairwise(offsets)} <= {0, 1}
+    assert offsets[0] == 0
+    assert offsets[-1] == index.length
+    assert set(offsets) == set(range(index.length + 1))
+
+
+@pytest.mark.parametrize(
+    ("gap", "position"),
+    [
+        pytest.param(1, 0, id="gap past the element's gaps"),
+        pytest.param(-1, 0, id="negative gap"),
+        pytest.param(0, 6, id="position past the gap text"),
+        pytest.param(0, -1, id="negative position"),
+    ],
+)
+def test_boundary_outside_its_element_raises_value_error(gap: int, position: int) -> None:
+    root = document('<p id="p">Hello</p>')
+    index = OffsetIndex.build([root])
+
+    with pytest.raises(ValueError, match=r".+"):
+        index.offset_of(0, Boundary(element_by_id(root, "p"), gap, position))
+
+
+def test_element_of_another_spine_document_raises_value_error() -> None:
+    first, second = document("<p>a</p>"), document("<p>b</p>")
+    index = OffsetIndex.build([first, second])
+
+    with pytest.raises(ValueError, match=r".+"):
+        index.offset_of(0, Boundary(second, 0, 0))
+
+
+def test_element_of_another_parse_of_the_same_bytes_raises_value_error() -> None:
+    index = OffsetIndex.build([document("<p>a</p>")])
+
+    with pytest.raises(ValueError, match=r".+"):
+        index.offset_of(0, Boundary(document("<p>a</p>"), 0, 0))
+
+
+@pytest.mark.parametrize("spine_index", [1, -1], ids=["past the spine", "negative"])
+def test_spine_index_outside_the_spine_raises_value_error(spine_index: int) -> None:
+    root = document("<p>a</p>")
+
+    with pytest.raises(ValueError, match=r".+"):
+        OffsetIndex.build([root]).offset_of(spine_index, Boundary(root, 0, 0))
+
+
+def test_spine_index_of_a_non_document_item_raises_value_error() -> None:
+    root = document("<p>a</p>")
+
+    with pytest.raises(ValueError, match=r".+"):
+        OffsetIndex.build([None, root]).offset_of(0, Boundary(root, 0, 0))

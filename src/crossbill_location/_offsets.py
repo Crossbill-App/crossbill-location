@@ -2,7 +2,7 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
-from itertools import groupby
+from itertools import accumulate, chain, groupby
 from typing import Self
 
 from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
@@ -74,39 +74,113 @@ _WHITESPACE = re.compile(r"[ \t\n\r]+")
 # an embedded element inside the joined text of a run.
 _EMBEDDED_MARK = "\0"
 
+type _Span = tuple[int, int]
 
-class _Marker(Enum):
-    RUN_BOUNDARY = auto()
-    LINE_BREAK = auto()
+
+class _Atom(Enum):
+    """An element that adds no text of its own to the run it sits in."""
+
     EMBEDDED = auto()
+    LINE_BREAK = auto()
+    INVISIBLE = auto()
 
 
 @dataclass(frozen=True, slots=True)
 class _Text:
+    element: _Element
+    gap: int
     text: str
     raw: bool
 
 
-type _Token = _Text | _Marker
+@dataclass(frozen=True, slots=True)
+class _Placed:
+    element: _Element
+    atom: _Atom
+
+
+class _RunBoundary:
+    pass
+
+
+_RUN_BOUNDARY = _RunBoundary()
+
+type _Token = _Text | _Placed | _RunBoundary
+
+
+@dataclass(frozen=True, slots=True)
+class _Gap:
+    """One gap of a counted element: where it starts and which code points count zero."""
+
+    start: int
+    length: int
+    dropped: tuple[_Span, ...]
+
+    def offset(self, position: int) -> int:
+        dropped = sum(min(end, position) - start for start, end in self.dropped if start < position)
+        return self.start + position - dropped
+
+
+@dataclass(frozen=True, slots=True)
+class _DocumentIndex:
+    root: _Element
+    gaps: dict[_Element, tuple[_Gap, ...]]
+    placed: dict[_Element, int]
+    end: int
+
+    def offset_of(self, boundary: Boundary) -> int:
+        element = boundary.element
+        if element.getroottree().getroot() is not self.root:
+            raise ValueError("The boundary's element is not in this spine document")
+        gaps = self.gaps.get(element)
+        if gaps is None:
+            _check_position(boundary, tuple(len(text) for text in gap_texts(element)))
+            return next(
+                self.placed[node]
+                for node in chain([element], element.iterancestors())
+                if node in self.placed
+            )
+        _check_position(boundary, tuple(gap.length for gap in gaps))
+        return gaps[boundary.gap].offset(boundary.offset)
 
 
 class OffsetIndex:
     """The offset rule applied once to every spine document of a book."""
 
-    def __init__(self, length: int) -> None:
+    def __init__(self, documents: Sequence[_DocumentIndex | None], length: int) -> None:
+        self._documents = tuple(documents)
         self._length = length
 
     @classmethod
     def build(cls, documents: Sequence[_Element | None]) -> Self:
         """Index the documents in spine order. None stands for a non-document item."""
-        return cls(sum(_document_length(root) for root in documents if root is not None))
+        indexes: list[_DocumentIndex | None] = []
+        start = 0
+        for root in documents:
+            index = None if root is None else _index_document(root, start)
+            indexes.append(index)
+            start = start if index is None else index.end
+        return cls(indexes, start)
 
     @property
     def length(self) -> int:
         return self._length
 
     def offset_of(self, spine_index: int, boundary: Boundary) -> int:
-        raise NotImplementedError
+        """Raises ValueError when the boundary is not a place in that spine document."""
+        if not 0 <= spine_index < len(self._documents):
+            raise ValueError(f"Spine index {spine_index} is outside the spine")
+        document = self._documents[spine_index]
+        if document is None:
+            raise ValueError(f"Spine item {spine_index} is not a document")
+        return document.offset_of(boundary)
+
+
+def _check_position(boundary: Boundary, gap_lengths: Sequence[int]) -> None:
+    if not 0 <= boundary.gap < len(gap_lengths):
+        raise ValueError(f"Gap {boundary.gap} is outside the element's {len(gap_lengths)} gaps")
+    if not 0 <= boundary.offset <= gap_lengths[boundary.gap]:
+        raise ValueError(f"Offset {boundary.offset} is outside gap {boundary.gap}")
 
 
 def _html_name(element: _Element) -> str | None:
@@ -132,73 +206,97 @@ def _tokens(element: _Element, raw: bool) -> Iterator[_Token]:
     """The element's contribution to the text, in document order."""
     name = _html_name(element)
     if _is_embedded(element):
-        yield _Marker.EMBEDDED
+        yield _Placed(element, _Atom.EMBEDDED)
     elif _is_uncounted(element):
-        return
+        yield _Placed(element, _Atom.INVISIBLE)
     elif name == "br":
-        yield _Marker.LINE_BREAK
+        yield _Placed(element, _Atom.LINE_BREAK)
     else:
         inner_raw = raw or name == "pre"
         if name in _BLOCKS:
-            yield _Marker.RUN_BOUNDARY
+            yield _RUN_BOUNDARY
         gaps = gap_texts(element)
-        for gap, child in zip(gaps, element_children(element), strict=False):
-            yield _Text(gap, inner_raw)
+        for gap, (text, child) in enumerate(zip(gaps, element_children(element), strict=False)):
+            yield _Text(element, gap, text, inner_raw)
             yield from _tokens(child, inner_raw)
-        yield _Text(gaps[-1], inner_raw)
+        yield _Text(element, len(gaps) - 1, gaps[-1], inner_raw)
         if name in _BLOCKS:
-            yield _Marker.RUN_BOUNDARY
-
-
-def _document_tokens(root: _Element) -> tuple[_Token, ...]:
-    return (_Marker.RUN_BOUNDARY, *_tokens(root, raw=False), _Marker.RUN_BOUNDARY)
+            yield _RUN_BOUNDARY
 
 
 def _ends_run(token: _Token) -> bool:
-    return token in (_Marker.RUN_BOUNDARY, _Marker.LINE_BREAK)
+    return token is _RUN_BOUNDARY or (isinstance(token, _Placed) and token.atom is _Atom.LINE_BREAK)
 
 
-def _runs(tokens: Sequence[_Token]) -> Iterator[tuple[_Token, ...]]:
-    for ends_run, run in groupby(tokens, key=_ends_run):
-        if not ends_run:
-            yield tuple(run)
+def _with_dropped_spans(tokens: Iterator[_Token]) -> Iterator[tuple[_Token, tuple[_Span, ...]]]:
+    """Each token with the spans of its text that count zero."""
+    for ends_run, group in groupby(tokens, key=_ends_run):
+        run = tuple(group)
+        if ends_run:
+            yield from ((token, ()) for token in run)
+        else:
+            yield from _run_with_dropped_spans(run)
 
 
-def _document_length(root: _Element) -> int:
-    tokens = _document_tokens(root)
-    line_breaks = sum(1 for token in tokens if token is _Marker.LINE_BREAK)
-    return line_breaks + sum(_run_length(run) for run in _runs(tokens))
+def _run_text(token: _Token) -> str:
+    if isinstance(token, _Text):
+        return token.text
+    if isinstance(token, _Placed) and token.atom is _Atom.EMBEDDED:
+        return _EMBEDDED_MARK
+    return ""
 
 
-def _run_length(run: Sequence[_Token]) -> int:
-    """Counted code points of one run.
+def _run_with_dropped_spans(
+    run: Sequence[_Token],
+) -> Iterator[tuple[_Token, tuple[_Span, ...]]]:
+    """A run never mixes raw and collapsing text, because pre starts and ends a run."""
+    pieces = [_run_text(token) for token in run]
+    joined = "".join(pieces)
+    raw = any(isinstance(token, _Text) and token.raw for token in run)
+    dropped = () if raw else tuple(_dropped_spans(joined))
+    starts = accumulate((len(piece) for piece in pieces), initial=0)
+    for token, start, piece in zip(run, starts, pieces, strict=False):
+        yield token, _clip(dropped, start, start + len(piece))
 
-    A run never mixes raw and collapsing text, because the start and end of pre are run
-    boundaries.
+
+def _dropped_spans(joined: str) -> Iterator[_Span]:
+    """The code points of a run's joined text that count zero.
+
+    A whitespace sequence counts one, carried by its first code point, when anything sits
+    on both of its sides in the run: a counted code point or an embedded element's mark.
+    Otherwise all of it counts zero.
     """
-    joined = "".join(token.text if isinstance(token, _Text) else _EMBEDDED_MARK for token in run)
-    if any(isinstance(token, _Text) and token.raw for token in run):
-        return len(joined.replace(_EMBEDDED_MARK, ""))
-    segments = joined.split(_EMBEDDED_MARK)
-    last = len(segments) - 1
-    return sum(
-        _segment_length(segment, embedded_before=i > 0, embedded_after=i < last)
-        for i, segment in enumerate(segments)
+    for sequence in _WHITESPACE.finditer(joined):
+        counts = sequence.start() > 0 and sequence.end() < len(joined)
+        first_dropped = sequence.start() + 1 if counts else sequence.start()
+        if first_dropped < sequence.end():
+            yield first_dropped, sequence.end()
+
+
+def _clip(spans: Sequence[_Span], start: int, end: int) -> tuple[_Span, ...]:
+    """The parts of spans within start and end, relative to start."""
+    return tuple(
+        (max(span_start, start) - start, min(span_end, end) - start)
+        for span_start, span_end in spans
+        if span_start < end and span_end > start
     )
 
 
-def _segment_length(text: str, *, embedded_before: bool, embedded_after: bool) -> int:
-    """Counted code points of run text between two embedded elements or run edges.
-
-    A whitespace sequence counts one when a counted code point or an embedded element
-    sits on both of its sides, and zero otherwise.
-    """
-    sequences = list(_WHITESPACE.finditer(text))
-    whitespace = sum(len(sequence[0]) for sequence in sequences)
-    counted_sequences = sum(
-        1
-        for sequence in sequences
-        if (sequence.start() > 0 or embedded_before)
-        and (sequence.end() < len(text) or embedded_after)
+def _index_document(root: _Element, start: int) -> _DocumentIndex:
+    tokens = chain([_RUN_BOUNDARY], _tokens(root, raw=False), [_RUN_BOUNDARY])
+    gaps: dict[_Element, list[_Gap]] = {}
+    placed: dict[_Element, int] = {}
+    offset = start
+    for token, dropped in _with_dropped_spans(tokens):
+        if isinstance(token, _Text):
+            gaps.setdefault(token.element, []).append(_Gap(offset, len(token.text), dropped))
+            offset += len(token.text) - sum(end - begin for begin, end in dropped)
+        elif isinstance(token, _Placed):
+            placed[token.element] = offset
+            offset += 1 if token.atom is _Atom.LINE_BREAK else 0
+    return _DocumentIndex(
+        root,
+        {element: tuple(element_gaps) for element, element_gaps in gaps.items()},
+        placed,
+        offset,
     )
-    return len(text) - whitespace + counted_sequences
