@@ -1,13 +1,12 @@
-from collections.abc import Iterator
 from itertools import pairwise
 
 import pytest
-from lxml import etree
 from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
+from tree_helpers import boundaries_in_order, element_by_id
 
 from crossbill_location._offsets import OffsetIndex
 from crossbill_location._parse import parse_document
-from crossbill_location._tree import Boundary, element_children, gap_texts
+from crossbill_location._tree import Boundary, gap_texts
 
 XHTML = "http://www.w3.org/1999/xhtml"
 SVG = "http://www.w3.org/2000/svg"
@@ -138,10 +137,6 @@ def test_clause_counts(markup: str, count: int) -> None:
     assert length(markup) == count
 
 
-def element_by_id(root: _Element, element_id: str) -> _Element:
-    return next(element for element in root.iter(etree.Element) if element.get("id") == element_id)
-
-
 def gap_offsets(markup: str, element_id: str, gap: int) -> list[int]:
     """The offset of every position in one gap, from its start to its end."""
     root = document(markup)
@@ -239,15 +234,6 @@ def test_end_of_document_is_its_length() -> None:
     end = Boundary(root, len(gap_texts(root)) - 1, len(gap_texts(root)[-1]))
 
     assert OffsetIndex.build([root]).offset_of(0, end) == 3
-
-
-def boundaries_in_order(element: _Element) -> Iterator[Boundary]:
-    children = element_children(element)
-    for gap, text in enumerate(gap_texts(element)):
-        if gap > 0:
-            yield from boundaries_in_order(children[gap - 1])
-        for position in range(len(text) + 1):
-            yield Boundary(element, gap, position)
 
 
 def test_offsets_step_by_zero_or_one_and_reach_every_integer_up_to_the_length() -> None:

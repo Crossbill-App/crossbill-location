@@ -43,3 +43,11 @@ def gap_texts(element: _Element) -> tuple[str, ...]:
         (_GAP_SEPARATOR if child in elements else "") + (child.tail or "") for child in element
     ]
     return tuple((element.text or "").join(["", "".join(pieces)]).split(_GAP_SEPARATOR))
+
+
+def element_index(element: _Element) -> int:
+    """The 0-based position of an element among its parent's child elements."""
+    parent = element.getparent()
+    if parent is None:
+        raise ValueError("The root element has no position among siblings")
+    return element_children(parent).index(element)
