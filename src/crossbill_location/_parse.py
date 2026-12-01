@@ -28,8 +28,7 @@ def parse_document(data: bytes) -> _Element:
     XML parse. Raises EpubError when the document is still not well-formed.
     """
     parser = etree.XMLParser(
-        # lxml-stubs types this as bool, while lxml also accepts "internal".
-        resolve_entities="internal",  # pyright: ignore[reportArgumentType]
+        resolve_entities="internal",
         load_dtd=False,
         no_network=True,
         huge_tree=False,
