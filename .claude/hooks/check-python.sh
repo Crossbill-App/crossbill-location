@@ -8,6 +8,8 @@ file_path=$(jq -r '.tool_input.file_path // empty' 2>/dev/null)
 root="${CLAUDE_PROJECT_DIR:-$(git -C "$(dirname "$file_path")" rev-parse --show-toplevel 2>/dev/null)}"
 [[ -n "$root" && "$file_path" == "$root/"* ]] || exit 0
 cd "$root" || exit 0
+# Files git ignores are never committed, so the checks for committed code do not apply.
+git check-ignore --quiet "$file_path" && exit 0
 
 uv run ruff format --quiet "$file_path" >/dev/null 2>&1
 lint=$(uv run ruff check --fix --quiet "$file_path" 2>&1) && lint_status=0 || lint_status=$?
