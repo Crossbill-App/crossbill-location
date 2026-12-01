@@ -15,6 +15,7 @@ A standalone Python library: it takes an EPUB as bytes and answers position ques
 | `make format` | `ruff format` |
 | `make format-check` | `ruff format --check` |
 | `make duplication-check` | jscpd against the threshold in `.jscpd.json` |
+| `make pin-corpus` | Rewrites `tests/corpus/pins.json`; only for a deliberate offset change, which is a major version bump |
 
 `make check` must pass before committing.
 

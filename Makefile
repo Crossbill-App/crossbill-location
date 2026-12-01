@@ -1,4 +1,4 @@
-.PHONY: help check test lint format format-check duplication-check
+.PHONY: help check test lint format format-check duplication-check pin-corpus
 
 export UV_LOCKED := 1
 
@@ -26,3 +26,6 @@ duplication-check: node_modules/.package-lock.json ## Report copy-paste duplicat
 
 node_modules/.package-lock.json: package.json package-lock.json
 	npm ci
+
+pin-corpus: ## Rewrite the pinned corpus offsets; only for a deliberate offset change
+	uv run python tests/pin_corpus.py

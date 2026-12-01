@@ -6,3 +6,5 @@ __pycache__/
 /dist/
 /node_modules/
 .idea/
+# Validation against private books and data; never committed
+validation-local/
