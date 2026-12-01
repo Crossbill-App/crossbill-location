@@ -62,6 +62,10 @@ def length(*markups: str) -> int:
         pytest.param("<p>a&amp;b&#160;c</p>", 5, id="26 R1 references"),
         pytest.param("<p>&#160; a</p>", 3, id="27 R6 no-break space is not whitespace"),
         pytest.param("<p>\U0001f600</p>", 1, id="28 R1 emoji is one code point"),
+        pytest.param("<p>a&#173;b</p>", 2, id="30 R16 soft hyphen counts zero"),
+        pytest.param("<p>a &#173; b</p>", 3, id="31 R16 R6 one sequence across a soft hyphen"),
+        pytest.param("<pre>a&#xFEFF;b</pre>", 2, id="32 R16 R8 ignorable inside pre"),
+        pytest.param("<p>&#x200B; a</p>", 1, id="33 R16 R7 ignorable at run start"),
     ],
 )
 def test_worked_example_counts(markup: str, count: int) -> None:
@@ -136,6 +140,26 @@ def test_clause_counts(markup: str, count: int) -> None:
     assert length(markup) == count
 
 
+@pytest.mark.parametrize(
+    "code_point",
+    [0x00AD, 0x200B, 0x200D, 0x2060, 0xFEFF, 0xFE0F, 0x1D173, 0xE0001],
+    ids=lambda code_point: f"U+{code_point:04X}",
+)
+def test_ignorable_code_point_counts_zero(code_point: int) -> None:
+    assert length(f"<p>a&#{code_point};b</p>") == 2
+
+
+@pytest.mark.parametrize(
+    "code_point", [0x00AC, 0x200A, 0x2010], ids=lambda code_point: f"U+{code_point:04X}"
+)
+def test_code_point_next_to_the_ignorable_ranges_counts_one(code_point: int) -> None:
+    assert length(f"<p>a&#{code_point};b</p>") == 3
+
+
+def test_run_of_only_ignorable_code_points_counts_zero() -> None:
+    assert length("<p>&#173;&#x200B;</p>") == 0
+
+
 def gap_offsets(markup: str, element_id: str, gap: int) -> list[int]:
     """The offset of every position in one gap, from its start to its end."""
     root = document(markup)
@@ -175,6 +199,16 @@ def gap_offsets(markup: str, element_id: str, gap: int) -> list[int]:
         ),
         pytest.param('<p id="p">a<!-- c -->b</p>', "p", 0, [0, 1, 2], id="comment joins a gap"),
         pytest.param('<pre id="p">  x\n</pre>', "p", 0, [0, 1, 2, 3, 4], id="pre is identity"),
+        pytest.param(
+            '<p id="p">a&#173;b</p>', "p", 0, [0, 1, 1, 2], id="two sides of a soft hyphen"
+        ),
+        pytest.param(
+            '<p id="p">a &#173; b</p>',
+            "p",
+            0,
+            [0, 1, 2, 2, 2, 3],
+            id="first space carries the one across a soft hyphen",
+        ),
     ],
 )
 def test_boundary_offset(markup: str, element_id: str, gap: int, expected: list[int]) -> None:
@@ -241,7 +275,10 @@ def test_offsets_step_by_zero_or_one_and_reach_every_integer_up_to_the_length() 
             "<h1>Title</h1><p>a  <b> b</b> c<br/>d <img src='x'/> e<!-- note --> f</p>"
             "<pre> x\n y</pre><div>g <p>h</p> i<script>x()</script></div>"
         ),
-        document(f"<p hidden=''>z</p><p>&#160; j <svg xmlns='{SVG}'><text>t</text></svg> k</p>"),
+        document(
+            f"<p hidden=''>z</p><p>&#160; j <svg xmlns='{SVG}'><text>t</text></svg> k</p>"
+            "<p>l&#173;m &#xFEFF; n</p>"
+        ),
     ]
     index = OffsetIndex.build(roots)
 

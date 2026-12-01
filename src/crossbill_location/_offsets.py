@@ -73,7 +73,39 @@ _EMBEDDED = frozenset({"img", "audio", "video", "object", "canvas", "iframe", "e
 _UNCOUNTED = frozenset({"head", "script", "style"})
 _MATHML_ANNOTATIONS = frozenset({"annotation", "annotation-xml"})
 
-_WHITESPACE = re.compile(r"[ \t\n\r]+")
+# Unicode's Default_Ignorable_Code_Point property as of Unicode 18.0.0: code points that
+# render nothing on their own, such as the soft hyphen and zero-width spaces.
+_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x061C, 0x061C),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x206F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
+)
+_IGNORABLE = (
+    "[" + "".join(f"\\U{first:08X}-\\U{last:08X}" for first, last in _IGNORABLE_RANGES) + "]"
+)
+_WHITESPACE = r"[ \t\n\r]"
+
+_IGNORABLES = re.compile(f"{_IGNORABLE}+")
+_LEADING_IGNORABLES = re.compile(f"{_IGNORABLE}*")
+# A whitespace sequence may hold ignorable code points, which do not split it, or else
+# a run of ignorable code points on its own.
+_SEQUENCE_OR_IGNORABLES = re.compile(
+    f"(?P<sequence>{_WHITESPACE}(?:{_WHITESPACE}|{_IGNORABLE})*)|{_IGNORABLE}+"
+)
 
 # XML forbids U+0000 in a document, so it never occurs in parsed text and can stand for
 # an embedded element inside the joined text of a run.
@@ -258,24 +290,33 @@ def _run_with_dropped_spans(
     pieces = [_run_text(token) for token in run]
     joined = "".join(pieces)
     raw = any(isinstance(token, _Text) and token.raw for token in run)
-    dropped = () if raw else tuple(_dropped_spans(joined))
+    dropped = tuple(_raw_dropped_spans(joined) if raw else _dropped_spans(joined))
     starts = accumulate((len(piece) for piece in pieces), initial=0)
     for token, start, piece in zip(run, starts, pieces, strict=False):
         yield token, _clip(dropped, start, start + len(piece))
 
 
-def _dropped_spans(joined: str) -> Iterator[_Span]:
-    """The code points of a run's joined text that count zero.
+def _raw_dropped_spans(joined: str) -> Iterator[_Span]:
+    """The code points of a raw run that count zero: its ignorable code points."""
+    return (match.span() for match in _IGNORABLES.finditer(joined))
 
-    A whitespace sequence counts one, carried by its first code point, when anything sits
-    on both of its sides in the run: a counted code point or an embedded element's mark.
-    Otherwise all of it counts zero.
+
+def _dropped_spans(joined: str) -> Iterator[_Span]:
+    """The code points of a collapsing run's joined text that count zero.
+
+    Ignorable code points count zero. A whitespace sequence counts one, carried by its
+    first code point, when something other than ignorable code points sits on both of its
+    sides in the run: a counted code point or an embedded element's mark. Otherwise all of
+    it counts zero.
     """
-    for sequence in _WHITESPACE.finditer(joined):
-        counts = sequence.start() > 0 and sequence.end() < len(joined)
-        first_dropped = sequence.start() + 1 if counts else sequence.start()
-        if first_dropped < sequence.end():
-            yield first_dropped, sequence.end()
+    leading = _LEADING_IGNORABLES.match(joined)
+    counted_before = leading.end() if leading else 0
+    for match in _SEQUENCE_OR_IGNORABLES.finditer(joined):
+        start, end = match.span()
+        counts = match["sequence"] is not None and start > counted_before and end < len(joined)
+        first_dropped = start + 1 if counts else start
+        if first_dropped < end:
+            yield first_dropped, end
 
 
 def _clip(spans: Sequence[_Span], start: int, end: int) -> tuple[_Span, ...]:

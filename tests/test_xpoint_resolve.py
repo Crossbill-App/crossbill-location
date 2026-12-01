@@ -118,6 +118,15 @@ def test_element_position_is_the_start_inside_the_element(
     assert found.confidence is Confidence.EXACT
 
 
+def test_text_offset_counts_a_soft_hyphen_as_crengine_keeps_it() -> None:
+    parsed_book = book('<p id="p">a&#173;b</p>')
+
+    found = resolve(parsed_book, xpointer("p/text().2")).value
+
+    assert found == point(parsed_book, "p", 0, 2)
+    assert found.offset == 1
+
+
 def test_offset_past_the_text_node_is_clamped_to_its_end() -> None:
     parsed_book = book('<p id="p">abc</p>')
 
