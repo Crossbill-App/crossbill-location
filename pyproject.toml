@@ -1,6 +1,6 @@
 [project]
 name = "crossbill-location"
-version = "0.0.0"
+version = "1.0.0"
 description = "Resolve and convert reading positions inside EPUB books"
 readme = "README.md"
 license = "MIT"
