@@ -51,3 +51,9 @@ def element_index(element: _Element) -> int:
     if parent is None:
         raise ValueError("The root element has no position among siblings")
     return element_children(parent).index(element)
+
+
+def child_by_name(parent: _Element, name: str, index: int) -> _Element | None:
+    """The index-th child element with a local name, counted from 1, or None."""
+    matches = [child for child in element_children(parent) if local_name(child) == name]
+    return matches[index - 1] if 1 <= index <= len(matches) else None

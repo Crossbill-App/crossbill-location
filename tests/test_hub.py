@@ -5,42 +5,13 @@ from collections.abc import Callable
 from itertools import pairwise
 
 import pytest
+from book_helpers import book, epub, point, root, xhtml
 from epub_archive import ManifestItem, epub_archive
-from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
-from tree_helpers import boundaries_in_order, element_by_id
+from tree_helpers import boundaries_in_order
 
-from crossbill_location._hub import Book, Offset, ParsedBook, Point, Span, TreePoint, parsed
+from crossbill_location._hub import Book, Offset, Point, Span, TreePoint, parsed
 from crossbill_location._result import EpubError
 from crossbill_location._tree import Boundary
-
-XHTML = "http://www.w3.org/1999/xhtml"
-
-
-def xhtml(body: str) -> bytes:
-    return f'<html xmlns="{XHTML}"><body>{body}</body></html>'.encode()
-
-
-def epub(*bodies: str) -> bytes:
-    ids = [f"c{number}" for number in range(len(bodies))]
-    return epub_archive(
-        [ManifestItem(id_, f"{id_}.xhtml") for id_ in ids],
-        ids,
-        {f"OEBPS/{id_}.xhtml": xhtml(body) for id_, body in zip(ids, bodies, strict=True)},
-    )
-
-
-def book(*bodies: str) -> ParsedBook:
-    return parsed(Book.from_bytes(epub(*bodies)))
-
-
-def root(book: ParsedBook, spine_index: int = 0) -> _Element:
-    document = book.documents[spine_index]
-    assert document is not None
-    return document
-
-
-def point(book: ParsedBook, element_id: str, gap: int, position: int) -> TreePoint:
-    return TreePoint(book, 0, Boundary(element_by_id(root(book), element_id), gap, position))
 
 
 def public_names(cls: type) -> set[str]:
