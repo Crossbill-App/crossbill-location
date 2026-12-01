@@ -21,9 +21,10 @@ class Step:
 class TextPosition:
     """A position after `text()[node]`.
 
-    The node index counts only text nodes holding a non-whitespace character. The offset
-    counts code points of that node's text with whitespace runs collapsed to one space,
-    as crengine stores it.
+    The node index counts crengine's text nodes of the element: every non-empty gap except
+    a whitespace-only gap before its first child element. The offset counts code points of
+    that node's text with whitespace runs collapsed to one space outside pre, as crengine
+    stores it.
     """
 
     node: int
