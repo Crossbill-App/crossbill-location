@@ -2,6 +2,27 @@
 
 A Python library that takes an EPUB as bytes and answers position questions about it, such as resolving a KOReader xpointer or computing a character offset. It is part of Crossbill but does not depend on the Crossbill application.
 
+## Usage
+
+```python
+from crossbill_location import Book
+from crossbill_location.xpoint import XPointer, XPointerRange, resolve, resolve_range
+
+book = Book.from_bytes(epub_bytes)  # raises EpubError
+book.length  # characters in the whole book
+
+start = XPointer.parse("/body/DocFragment[3]/body/p[2]/text().14")  # raises ParseError
+found = resolve(book, start)  # raises UnresolvedError
+found.value.offset  # characters from the start of the book
+found.confidence  # Confidence.EXACT
+
+end = XPointer.parse("/body/DocFragment[3]/body/p[2]/text().40")
+span = resolve_range(book, XPointerRange(start, end)).value
+span.end.offset - span.start.offset  # characters between the two points
+```
+
+An offset counts the text a reader sees: whitespace runs collapse to one character, text in `pre` counts as written, `<br>` counts one, and images and invisible characters such as the soft hyphen count zero. A change that can move any offset is a major version.
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Node.js 24 (for the duplication check).
@@ -10,8 +31,9 @@ Requires [uv](https://docs.astral.sh/uv/) and Node.js 24 (for the duplication ch
 make help               # list all targets
 make check              # everything CI runs
 make test               # pytest
-make lint               # ruff check and pyright
+make lint               # ruff check, pyright and import-linter
 make format             # ruff format
 make format-check       # ruff format --check
 make duplication-check  # jscpd
+make pin-corpus         # rewrite the pinned corpus offsets after a deliberate offset change
 ```
