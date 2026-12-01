@@ -71,6 +71,7 @@ typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = ["--import-mode=importlib", "-ra"]
 strict = true
 filterwarnings = ["error"]
