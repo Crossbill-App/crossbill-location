@@ -1,3 +1,8 @@
+import io
+import struct
+import zipfile
+import zlib
+
 import pytest
 from epub_archive import (
     PACKAGE_PATH,
@@ -131,5 +136,45 @@ def with_package(manifest: list[ManifestItem], spine: list[str]) -> bytes:
     ],
 )
 def test_unreadable_epub_raises_epub_error(data: bytes) -> None:
+    with pytest.raises(EpubError):
+        read_spine(data)
+
+
+def with_damaged_member(member: str, compression: int) -> bytes:
+    """An EPUB whose index is intact and whose one member holds flipped bytes, so the
+    archive opens and the member fails when it is read."""
+    files = {
+        "META-INF/container.xml": container_xml(PACKAGE_PATH),
+        PACKAGE_PATH: package_document([ManifestItem("a", "a.xhtml")], ["a"]),
+        "OEBPS/a.xhtml": "<html><body><p>" + "text " * 200 + "</p></body></html>",
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression) as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    data = bytearray(buffer.getvalue())
+    entry = zipfile.ZipFile(io.BytesIO(data)).getinfo(member)
+    name_length, extra_length = struct.unpack_from("<HH", data, entry.header_offset + 26)
+    start = entry.header_offset + 30 + name_length + extra_length
+    for index in range(start, start + entry.compress_size):
+        data[index] ^= 0xFF
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    ("member", "compression", "raised_by_zipfile"),
+    [
+        pytest.param("OEBPS/a.xhtml", zipfile.ZIP_STORED, zipfile.BadZipFile, id="spine item"),
+        pytest.param("OEBPS/a.xhtml", zipfile.ZIP_DEFLATED, zlib.error, id="deflated spine item"),
+        pytest.param(PACKAGE_PATH, zipfile.ZIP_DEFLATED, zlib.error, id="package document"),
+    ],
+)
+def test_damaged_archive_member_raises_epub_error(
+    member: str, compression: int, raised_by_zipfile: type[Exception]
+) -> None:
+    data = with_damaged_member(member, compression)
+    with pytest.raises(raised_by_zipfile):
+        zipfile.ZipFile(io.BytesIO(data)).read(member)
+
     with pytest.raises(EpubError):
         read_spine(data)
