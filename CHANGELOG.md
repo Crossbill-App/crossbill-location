@@ -2,6 +2,12 @@
 
 Versions follow semantic versioning, with one addition: any change that can move an offset in any book is a major version, because callers store offsets and must recompute them when they upgrade.
 
+## 1.3.1 - 2026-12-03
+
+### Fixed
+
+- `Book.from_bytes` raises `EpubError` for an archive that opens but holds a damaged file: a container file, package document or spine item whose stored bytes fail their checksum or do not decompress. Before, `zipfile.BadZipFile`, `zlib.error` or `EOFError` escaped.
+
 ## 1.3.0 - 2026-12-03
 
 ### Added

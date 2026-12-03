@@ -1,5 +1,6 @@
 import posixpath
 import zipfile
+import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from io import BytesIO
@@ -26,7 +27,8 @@ def read_spine(data: bytes) -> tuple[SpineItem, ...]:
     """Every spine item in spine order, non-document items included.
 
     Raises EpubError when the archive, its container file or its package document
-    cannot be read, or when a spine item names no manifest item or no archive file.
+    cannot be read, when a spine item names no manifest item or no archive file, or
+    when a file it reads is damaged.
     """
     with _open_archive(data) as archive:
         package_path = _package_path(_read_xml(archive, _CONTAINER_PATH))
@@ -54,6 +56,8 @@ def _read_file(archive: zipfile.ZipFile, path: str) -> bytes:
         return archive.read(path)
     except KeyError as error:
         raise EpubError(f"No file {path!r} in the archive") from error
+    except (zipfile.BadZipFile, zlib.error, EOFError) as error:
+        raise EpubError(f"The archive's file {path!r} is damaged: {error}") from error
 
 
 def _read_xml(archive: zipfile.ZipFile, path: str) -> _Element:
