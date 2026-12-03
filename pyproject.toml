@@ -1,6 +1,6 @@
 [project]
 name = "crossbill-location"
-version = "1.1.0"
+version = "1.2.0"
 description = "Resolve and convert reading positions inside EPUB books"
 readme = "README.md"
 license = "MIT"
@@ -83,14 +83,14 @@ include_external_packages = true
 
 [[tool.importlinter.contracts]]
 id = "layers"
-name = "Codecs over hub over offset index over readers, results at the bottom"
+name = "Codecs over hub over offsets and matching over readers, shared basics at the bottom"
 type = "layers"
 layers = [
   "crossbill_location.xpoint",
   "crossbill_location._hub",
-  "crossbill_location._offsets",
+  "crossbill_location._offsets | crossbill_location._match",
   "crossbill_location._epub | crossbill_location._parse | crossbill_location._tree",
-  "crossbill_location._result",
+  "crossbill_location._result | crossbill_location._ignorable",
 ]
 
 [[tool.importlinter.contracts]]
@@ -114,6 +114,17 @@ forbidden_modules = ["crossbill_location._epub", "crossbill_location._parse"]
 allow_indirect_imports = "true"
 
 [[tool.importlinter.contracts]]
+id = "match-works-on-strings"
+name = "The comparison form works on plain strings, not on books or trees"
+type = "forbidden"
+source_modules = ["crossbill_location._match"]
+forbidden_modules = [
+  "crossbill_location._epub",
+  "crossbill_location._parse",
+  "crossbill_location._tree",
+]
+
+[[tool.importlinter.contracts]]
 id = "lxml-boundary"
 name = "Only the EPUB reader, the parser and the tree module import lxml"
 type = "forbidden"
@@ -121,6 +132,8 @@ source_modules = [
   "crossbill_location.xpoint",
   "crossbill_location._hub",
   "crossbill_location._offsets",
+  "crossbill_location._match",
+  "crossbill_location._ignorable",
   "crossbill_location._result",
 ]
 forbidden_modules = ["lxml"]

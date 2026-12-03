@@ -4,7 +4,7 @@ Run it only for a deliberate change to the offset rule or the parser, which is a
 version bump. The diff of pins.json then shows every offset that moved.
 """
 
-from corpus_pins import CORPUS, BookPins, Pin, corpus_book, dump_pins, path_of
+from corpus_pins import CORPUS_NAMES, BookPins, Pin, corpus_book, dump_pins, path_of
 from tree_helpers import boundaries_in_order
 
 from crossbill_location._hub import ParsedBook, TreePoint
@@ -35,7 +35,7 @@ def book_pins(book: ParsedBook) -> BookPins:
 
 
 def main() -> None:
-    dump_pins({path.name: book_pins(corpus_book(path.name)) for path in CORPUS.glob("*.epub")})
+    dump_pins({name: book_pins(corpus_book(name)) for name in CORPUS_NAMES})
 
 
 if __name__ == "__main__":
