@@ -23,6 +23,7 @@ from crossbill_location._tree import (
     gaps_from,
     lineage,
     local_name,
+    start_boundary,
 )
 
 
@@ -236,7 +237,7 @@ def _child(parent: Element, step: Step, value: XPointer) -> Element:
 def _boundary(element: Element, value: XPointer) -> tuple[Boundary, Confidence]:
     match value.tail:
         case None | ElementOffset(0):
-            return Boundary(element, 0, 0), Confidence.EXACT
+            return start_boundary(element), Confidence.EXACT
         case ElementOffset(offset):
             raise UnresolvedError(f"{value}: offset {offset} on an element has no known meaning")
         case TextPosition(node, offset):

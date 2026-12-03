@@ -51,17 +51,60 @@ def gap_texts(element: Element) -> tuple[str, ...]:
     return tuple((element.text or "").join(["", "".join(pieces)]).split(_GAP_SEPARATOR))
 
 
+def start_boundary(element: Element) -> Boundary:
+    """The boundary before the first code point of an element's first gap."""
+    return Boundary(element, 0, 0)
+
+
+def end_boundary(element: Element) -> Boundary:
+    """The boundary after the last code point of an element's last gap."""
+    gaps = gap_texts(element)
+    return Boundary(element, len(gaps) - 1, len(gaps[-1]))
+
+
+def attribute(element: Element, name: str) -> str | None:
+    """The value of an attribute without a namespace, or None when the element lacks it."""
+    return element.get(name)
+
+
+def parent_of(element: Element) -> Element | None:
+    """The element's parent element, or None for the root."""
+    return element.getparent()
+
+
+def document_root(element: Element) -> Element:
+    """The root element of the tree the element belongs to."""
+    return element.getroottree().getroot()
+
+
+def descendants(element: Element) -> Iterator[Element]:
+    """The element and every element below it, in document order."""
+    return element.iter(etree.Element)
+
+
 def element_index(element: Element) -> int:
     """The 0-based position of an element among its parent's child elements."""
-    parent = element.getparent()
-    if parent is None:
+    above = parent_of(element)
+    if above is None:
         raise ValueError("The root element has no position among siblings")
-    return element_children(parent).index(element)
+    return element_children(above).index(element)
 
 
 def lineage(element: Element) -> tuple[Element, ...]:
     """The element, then its ancestors up to the root."""
     return (element, *element.iterancestors())
+
+
+def common_ancestor(first: Element, second: Element) -> Element:
+    """The deepest element that holds both elements, either one included.
+
+    Raises ValueError for elements of different trees.
+    """
+    holding_second = set(lineage(second))
+    for element in lineage(first):
+        if element in holding_second:
+            return element
+    raise ValueError("Elements of different trees have no common ancestor")
 
 
 def children_named(parent: Element, name: str) -> tuple[Element, ...]:

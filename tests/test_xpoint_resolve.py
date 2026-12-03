@@ -1,14 +1,11 @@
 import pytest
 from book_helpers import book, point, xhtml
 from epub_archive import ManifestItem, epub_archive
+from xpoint_helpers import xpointer
 
 from crossbill_location._hub import Book, parsed
 from crossbill_location._result import Confidence, UnresolvedError
 from crossbill_location.xpoint import XPointer, XPointerRange, resolve, resolve_range
-
-
-def xpointer(path: str, fragment: int = 1) -> XPointer:
-    return XPointer.parse(f"/body/DocFragment[{fragment}]/body/{path}")
 
 
 def test_text_position_resolves_exactly() -> None:

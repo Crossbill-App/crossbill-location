@@ -31,7 +31,25 @@ span.matches(highlight_text)  # True when the texts match, ignoring whitespace
 
 str(format(found.value))  # "/body/DocFragment[3]/body/p[2]/text().14"; raises UnformattableError
 format_range(span)  # XPointerRange(start, end), each end moved into visible text if outside it
+
+book.point_at(span.start.offset)  # the point directly before the character at that offset
 ```
+
+The `readium` module reads and writes Readium Locators, as the Web Reader sends them:
+
+```python
+from crossbill_location import readium
+
+locator = readium.Locator.from_json(payload)  # raises ParseError
+found = readium.resolve_range(book, locator)  # raises UnresolvedError
+found.value.text()  # the quoted text, from its first visible character to its last
+found.confidence  # EXACT, AMBIGUOUS, or APPROXIMATE for a progression without text
+
+readium.format_range(span).to_json()  # href, type, progression, cssSelector and text
+readium.format(point)  # an empty highlight between the text before and after the point
+```
+
+`resolve` and `resolve_range` search for `text.highlight` in the rendered text of the spine document that `href` names, comparing as `span.matches` does. `text.before` and `text.after` decide between several occurrences. An empty highlight is a caret where `before` ends, or where `after` starts. A Locator without text resolves by its progression. A quote that is not in the document raises `UnresolvedError`; there is no fuzzy matching. `href` is the spine item's container path, percent-encoded or literal, with any fragment, query or leading `/` dropped.
 
 `format` writes the xpointer KOReader writes. A point outside visible text, such as on an image or between paragraphs, moves to the start of the next text in its spine document, or to the end of the previous text when none follows.
 
@@ -53,3 +71,26 @@ make format-check       # ruff format --check
 make duplication-check  # jscpd
 make pin-corpus         # rewrite the pinned corpus offsets after a deliberate offset change
 ```
+
+### Validating against a private corpus
+
+`make validate-corpus CORPUS=<folder>` checks the library against real books and the highlights KOReader made in them. The folder holds one `*.sdr` folder per book, each with exactly one `.epub` and its KOReader sidecar `metadata.epub.lua`:
+
+```text
+<folder>/
+  any-name.sdr/
+    any-name.epub
+    metadata.epub.lua
+```
+
+For every book it checks:
+
+| Check | Passes when |
+|---|---|
+| xpointer round trip | Every text-form `pos0`, `pos1`, `page` and `last_xpointer` resolves as `EXACT` and `xpoint.format` gives back the same string. Element forms such as `img.0` are counted, not checked. |
+| xpointer range round trip | Each highlight's `pos0` and `pos1` do the same through `resolve_range` and `format_range`. |
+| highlight text | `span.matches` accepts the text KOReader stored. |
+| locator round trip | `readium.format_range` of the span, resolved again with `readium.resolve_range`, is not `APPROXIMATE`, matches the stored text, can be written with `xpoint.format_range`, and is `EXACT` at the same offsets or at the same offsets less edge whitespace. `AMBIGUOUS` is listed but does not fail. |
+| browser-style quote | The same, for the Locator text the Web Reader sends for that selection: the body's DOM text with each whitespace run collapsed, the quote trimmed, and 40 characters of context. |
+
+A highlight whose ends lie in different spine documents is skipped by the last two checks. The command prints counts per book and in total, and the xpointers of every failed or ambiguous result. It never prints book text, titles or file names: a book is named by its number in the sorted folder list. It exits with 1 when a check fails and with 2 without a folder of `*.sdr` folders. The `validation` package is not part of the published package.

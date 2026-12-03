@@ -45,7 +45,7 @@ def test_unreadable_archive_raises_epub_error() -> None:
 
 
 def test_public_book_and_point_types_expose_no_tree() -> None:
-    assert public_names(Book) == {"from_bytes", "length"}
+    assert public_names(Book) == {"from_bytes", "length", "point_at"}
     assert public_names(Point) == {"book", "offset"}
 
 
@@ -55,8 +55,13 @@ def test_book_the_library_did_not_make_raises_type_error() -> None:
         def length(self) -> Offset:
             return Offset(0)
 
+        def point_at(self, offset: Offset) -> Point:
+            raise NotImplementedError
+
+    foreign = ForeignBook()
+
     with pytest.raises(TypeError):
-        parsed(ForeignBook())
+        parsed(foreign)
 
 
 def test_point_offset_counts_from_the_start_of_the_book() -> None:

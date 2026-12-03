@@ -1,6 +1,6 @@
 [project]
 name = "crossbill-location"
-version = "1.2.0"
+version = "1.3.0"
 description = "Resolve and convert reading positions inside EPUB books"
 readme = "README.md"
 license = "MIT"
@@ -67,26 +67,26 @@ indent-style = "space"
 
 [tool.pyright]
 pythonVersion = "3.12"
-include = ["src", "tests"]
+include = ["src", "tests", "validation"]
 typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = ["tests", "."]
 addopts = ["--import-mode=importlib", "-ra"]
 strict = true
 filterwarnings = ["error"]
 
 [tool.importlinter]
-root_packages = ["crossbill_location"]
+root_packages = ["crossbill_location", "validation"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
 id = "layers"
-name = "Codecs over hub over offsets and matching over readers, shared basics at the bottom"
+name = "Independent codecs over hub over offsets and matching over readers, shared basics at the bottom"
 type = "layers"
 layers = [
-  "crossbill_location.xpoint",
+  "crossbill_location.xpoint | crossbill_location.readium",
   "crossbill_location._hub",
   "crossbill_location._offsets | crossbill_location._match",
   "crossbill_location._epub | crossbill_location._parse | crossbill_location._tree",
@@ -97,7 +97,7 @@ layers = [
 id = "codecs-use-the-hub"
 name = "A codec reaches the book only through the hub"
 type = "forbidden"
-source_modules = ["crossbill_location.xpoint"]
+source_modules = ["crossbill_location.xpoint", "crossbill_location.readium"]
 forbidden_modules = [
   "crossbill_location._epub",
   "crossbill_location._parse",
@@ -130,6 +130,7 @@ name = "Only the EPUB reader, the parser and the tree module import lxml"
 type = "forbidden"
 source_modules = [
   "crossbill_location.xpoint",
+  "crossbill_location.readium",
   "crossbill_location._hub",
   "crossbill_location._offsets",
   "crossbill_location._match",
@@ -137,4 +138,22 @@ source_modules = [
   "crossbill_location._result",
 ]
 forbidden_modules = ["lxml"]
+allow_indirect_imports = "true"
+
+# The list names every private module of the library: add a new private module to it.
+[[tool.importlinter.contracts]]
+id = "validation-uses-the-public-api"
+name = "The corpus validation uses only the public modules of the library"
+type = "forbidden"
+source_modules = ["validation"]
+forbidden_modules = [
+  "crossbill_location._epub",
+  "crossbill_location._hub",
+  "crossbill_location._ignorable",
+  "crossbill_location._match",
+  "crossbill_location._offsets",
+  "crossbill_location._parse",
+  "crossbill_location._result",
+  "crossbill_location._tree",
+]
 allow_indirect_imports = "true"

@@ -1,7 +1,7 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from itertools import accumulate, batched, chain, groupby, pairwise
 from typing import Self
@@ -10,10 +10,16 @@ from crossbill_location._ignorable import IGNORABLE, IGNORABLES
 from crossbill_location._tree import (
     Boundary,
     Element,
+    attribute,
+    document_root,
     element_children,
+    element_index,
+    end_boundary,
     gap_texts,
+    lineage,
     local_name,
     namespace,
+    parent_of,
 )
 
 _XHTML = "http://www.w3.org/1999/xhtml"
@@ -127,6 +133,7 @@ type _Token = _Text | _Placed | _RunBoundary
 class _Gap:
     """One gap of a counted element: where it starts and which code points count zero."""
 
+    index: int
     start: int
     length: int
     dropped: tuple[_Span, ...]
@@ -135,53 +142,102 @@ class _Gap:
         dropped = sum(min(end, position) - start for start, end in self.dropped if start < position)
         return self.start + position - dropped
 
+    def position(self, offset: int) -> int:
+        """The position of the counted code point at an offset of the book."""
+        position = offset - self.start
+        for start, end in self.dropped:
+            if start > position:
+                break
+            position += end - start
+        return position
+
+
+@dataclass(frozen=True, slots=True)
+class _Source:
+    """Where the rendered text from an offset on comes from: the counted code points of
+    one gap, or else the newline of one line break element.
+    """
+
+    offset: int
+    spine_index: int
+    element: Element
+    gap: _Gap | None
+
+    def boundaries(self, offset: int) -> tuple[Boundary, Boundary]:
+        """The boundaries directly before and directly after the character at an offset."""
+        if self.gap is None:
+            parent = parent_of(self.element)
+            if parent is None:
+                raise ValueError("A line break at the root has no place after it")
+            return end_boundary(self.element), Boundary(parent, element_index(self.element) + 1, 0)
+        gap = self.gap
+        position = gap.position(offset)
+        return Boundary(self.element, gap.index, position), Boundary(
+            self.element, gap.index, position + 1
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class _DocumentIndex:
     root: Element
     gaps: dict[Element, tuple[_Gap, ...]]
     placed: dict[Element, int]
+    start: int
     end: int
 
     def offset_of(self, boundary: Boundary) -> int:
         element = boundary.element
-        if element.getroottree().getroot() is not self.root:
+        if document_root(element) is not self.root:
             raise ValueError("The boundary's element is not in this spine document")
         gaps = self.gaps.get(element)
         if gaps is None:
             _check_position(boundary, tuple(len(text) for text in gap_texts(element)))
-            return next(
-                self.placed[node]
-                for node in chain([element], element.iterancestors())
-                if node in self.placed
-            )
+            return next(self.placed[node] for node in lineage(element) if node in self.placed)
         _check_position(boundary, tuple(gap.length for gap in gaps))
         return gaps[boundary.gap].offset(boundary.offset)
+
+
+@dataclass(slots=True)
+class _Collected:
+    """What indexing the documents adds up: the rendered text in pieces, the block edges,
+    and the sources of the text.
+    """
+
+    text: list[str] = field(default_factory=list[str])
+    breaks: set[int] = field(default_factory=set[int])
+    sources: list[_Source] = field(default_factory=list[_Source])
 
 
 class OffsetIndex:
     """The offset rule applied once to every spine document of a book."""
 
     def __init__(
-        self, documents: Sequence[_DocumentIndex | None], text: str, breaks: Sequence[int]
+        self,
+        documents: Sequence[_DocumentIndex | None],
+        text: str,
+        breaks: Sequence[int],
+        sources: Sequence[_Source],
     ) -> None:
-        """Code point i of the text sits at offset i. Breaks are the sorted block edges."""
+        """Code point i of the text sits at offset i. Breaks are the sorted block edges.
+
+        Sources are in offset order, and each one's text runs up to the next one's offset.
+        """
         self._documents = tuple(documents)
         self._text = text
         self._breaks = tuple(breaks)
+        self._sources = tuple(sources)
 
     @classmethod
     def build(cls, documents: Sequence[Element | None]) -> Self:
         """Index the documents in spine order. None stands for a non-document item."""
         indexes: list[_DocumentIndex | None] = []
-        text: list[str] = []
-        breaks: set[int] = set()
+        collected = _Collected()
         start = 0
-        for root in documents:
-            index = None if root is None else _index_document(root, start, text, breaks)
+        for spine_index, root in enumerate(documents):
+            index = None if root is None else _index_document(root, spine_index, start, collected)
             indexes.append(index)
             start = start if index is None else index.end
-        return cls(indexes, "".join(text), sorted(breaks))
+        return cls(indexes, "".join(collected.text), sorted(collected.breaks), collected.sources)
 
     @property
     def length(self) -> int:
@@ -189,12 +245,29 @@ class OffsetIndex:
 
     def offset_of(self, spine_index: int, boundary: Boundary) -> int:
         """Raises ValueError when the boundary is not a place in that spine document."""
-        if not 0 <= spine_index < len(self._documents):
-            raise ValueError(f"Spine index {spine_index} is outside the spine")
-        document = self._documents[spine_index]
-        if document is None:
-            raise ValueError(f"Spine item {spine_index} is not a document")
-        return document.offset_of(boundary)
+        return self._document(spine_index).offset_of(boundary)
+
+    def document_range(self, spine_index: int) -> tuple[int, int]:
+        """The offsets where a spine document starts and ends.
+
+        Raises ValueError when the spine item is not a document.
+        """
+        document = self._document(spine_index)
+        return document.start, document.end
+
+    def counted_text(self, start: int, end: int) -> str:
+        """The rendered text between two offsets, one code point per offset.
+
+        Unlike text(), it has no newline for a block edge.
+        """
+        return self._text[start:end]
+
+    def around(self, offset: int) -> tuple[int, Boundary, Boundary]:
+        """The spine index and the boundaries directly before and directly after the
+        character at an offset below the length.
+        """
+        source = self._sources[bisect_right(self._sources, offset, key=_source_offset) - 1]
+        return source.spine_index, *source.boundaries(offset)
 
     def text(self, start: int, end: int) -> str:
         """The rendered text between two offsets of the book.
@@ -203,6 +276,46 @@ class OffsetIndex:
         """
         inner = self._breaks[bisect_right(self._breaks, start) : bisect_left(self._breaks, end)]
         return "\n".join(self._text[first:last] for first, last in pairwise([start, *inner, end]))
+
+    def past_whitespace(self, spine_index: int, offset: int, count: int, *, forward: bool) -> int:
+        """The offset past up to count characters of rendered whitespace from an offset,
+        forward or backward, without leaving the spine document.
+
+        The whitespace is counted as text() renders it. Passing a whitespace code point
+        counts one, plus one for the newline of a block edge on the code point's side toward
+        the start of the walk. The walk passes code points while fewer than count are
+        counted, so a block edge may take it one past count. It stops before a code point
+        that is not whitespace.
+        Raises ValueError when the spine item is not a document.
+        """
+        document = self._document(spine_index)
+        rendered = 0
+        if forward:
+            while offset < document.end and rendered < count and self._text[offset].isspace():
+                rendered += 1 + self._is_break(offset)
+                offset += 1
+        else:
+            while offset > document.start and rendered < count and self._text[offset - 1].isspace():
+                rendered += 1 + self._is_break(offset)
+                offset -= 1
+        return offset
+
+    def _document(self, spine_index: int) -> _DocumentIndex:
+        """Raises ValueError when the spine item is outside the spine or not a document."""
+        if not 0 <= spine_index < len(self._documents):
+            raise ValueError(f"Spine index {spine_index} is outside the spine")
+        document = self._documents[spine_index]
+        if document is None:
+            raise ValueError(f"Spine item {spine_index} is not a document")
+        return document
+
+    def _is_break(self, offset: int) -> bool:
+        position = bisect_left(self._breaks, offset)
+        return position < len(self._breaks) and self._breaks[position] == offset
+
+
+def _source_offset(source: _Source) -> int:
+    return source.offset
 
 
 def _check_position(boundary: Boundary, gap_lengths: Sequence[int]) -> None:
@@ -226,7 +339,7 @@ def _is_embedded(element: Element) -> bool:
 def _is_uncounted(element: Element) -> bool:
     return (
         _html_name(element) in _UNCOUNTED
-        or element.get("hidden") is not None
+        or attribute(element, "hidden") is not None
         or (namespace(element) == _MATHML and local_name(element) in _MATHML_ANNOTATIONS)
     )
 
@@ -331,20 +444,29 @@ def _rendered(token: _Text, dropped: tuple[_Span, ...]) -> str:
     return kept if token.raw else _WHITESPACE_CODE_POINT.sub(" ", kept)
 
 
-def _index_document(root: Element, start: int, text: list[str], breaks: set[int]) -> _DocumentIndex:
-    """Index one document from an offset, adding its rendered text and block edges."""
+def _index_document(
+    root: Element, spine_index: int, start: int, collected: _Collected
+) -> _DocumentIndex:
+    """Index one document from an offset, adding its rendered text, block edges and the
+    sources of its text to what is collected.
+    """
+    text, breaks, sources = collected.text, collected.breaks, collected.sources
     tokens = chain([_RUN_BOUNDARY], _tokens(root, raw=False), [_RUN_BOUNDARY])
     gaps: dict[Element, list[_Gap]] = {}
     placed: dict[Element, int] = {}
     offset = start
     for token, dropped in _with_dropped_spans(tokens):
         if isinstance(token, _Text):
-            gaps.setdefault(token.element, []).append(_Gap(offset, len(token.text), dropped))
+            gap = _Gap(token.gap, offset, len(token.text), dropped)
+            gaps.setdefault(token.element, []).append(gap)
             text.append(_rendered(token, dropped))
+            if text[-1]:
+                sources.append(_Source(offset, spine_index, token.element, gap))
             offset += len(text[-1])
         elif isinstance(token, _Placed):
             placed[token.element] = offset
             if token.atom is _Atom.LINE_BREAK:
+                sources.append(_Source(offset, spine_index, token.element, None))
                 text.append("\n")
                 offset += 1
         else:
@@ -353,5 +475,6 @@ def _index_document(root: Element, start: int, text: list[str], breaks: set[int]
         root,
         {element: tuple(element_gaps) for element, element_gaps in gaps.items()},
         placed,
+        start,
         offset,
     )
