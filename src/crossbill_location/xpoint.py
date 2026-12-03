@@ -1,12 +1,29 @@
 import re
+from bisect import bisect_left
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import reduce
-from itertools import chain
+from itertools import pairwise
 from typing import Self
 
-from crossbill_location._hub import Book, ParsedBook, Point, Span, TreePoint, parsed
-from crossbill_location._result import Confidence, ParseError, Resolved, UnresolvedError
-from crossbill_location._tree import Boundary, Element, child_by_name, gap_texts, local_name
+from crossbill_location._hub import Book, ParsedBook, Point, Span, TreePoint, parsed, tree_point
+from crossbill_location._result import (
+    Confidence,
+    ParseError,
+    Resolved,
+    UnformattableError,
+    UnresolvedError,
+)
+from crossbill_location._tree import (
+    Boundary,
+    Element,
+    child_by_name,
+    children_named,
+    gap_texts,
+    gaps_from,
+    lineage,
+    local_name,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +169,48 @@ def resolve_range(book: Book, value: XPointerRange) -> Resolved[Span]:
     return Resolved(Span(start.value, end.value), min(start.confidence, end.confidence))
 
 
+def format(point: Point) -> XPointer:
+    """The text-form xpointer that KOReader writes for a point.
+
+    A point outside visible text moves to the start of the next visible text node in its
+    spine document, or else to the end of the previous one. Raises UnformattableError when
+    its spine document has no visible text or an element on its path has a name the
+    xpointer grammar does not hold, and TypeError for a Point the library did not make.
+    """
+    found = tree_point(point)
+    place = _inside(found) or _nearest(found, forward=True) or _nearest(found, forward=False)
+    return _spell(_landed(place, found, f"for a point at offset {found.offset}"))
+
+
+def format_range(span: Span) -> XPointerRange:
+    """The text-form xpointers that KOReader writes for a span.
+
+    The start moves forward to the next visible text and the end back to the previous one,
+    also from the edge of a text node that the span covers none of. A span whose two ends
+    are the same point formats both as that one point. Raises UnformattableError when an
+    end finds no visible text on its side or the span covers none.
+    """
+    start, end = tree_point(span.start), tree_point(span.end)
+    if start == end:
+        single = format(start)
+        return XPointerRange(single, single)
+    first = _landed(
+        _covering(_inside(start), forward=True) or _nearest(start, forward=True),
+        start,
+        f"after a start at offset {start.offset}",
+    )
+    last = _landed(
+        _covering(_inside(end), forward=False) or _nearest(end, forward=False),
+        end,
+        f"before an end at offset {end.offset}",
+    )
+    if last.point < first.point:
+        raise UnformattableError(
+            f"The span from offset {start.offset} to {end.offset} covers no visible text"
+        )
+    return XPointerRange(_spell(first), _spell(last))
+
+
 # crengine collapses runs of these four code points, and only these, within one text node.
 _CRENGINE_WHITESPACE = frozenset(" \t\n\r")
 
@@ -191,7 +250,7 @@ def _text_boundary(
     if node > len(text_nodes):
         raise UnresolvedError(f"{value}: the element has {len(text_nodes)} text nodes")
     gap, text = text_nodes[node - 1]
-    raw_positions = tuple(range(len(text) + 1)) if _in_pre(element) else _collapsed_starts(text)
+    raw_positions = _raw_positions(element, text)
     if offset < len(raw_positions):
         return Boundary(element, gap, raw_positions[offset]), Confidence.EXACT
     return Boundary(element, gap, len(text)), Confidence.ADJUSTED
@@ -206,12 +265,25 @@ def _crengine_text_nodes(element: Element) -> tuple[tuple[int, str], ...]:
     return tuple(
         (gap, text)
         for gap, text in enumerate(gap_texts(element))
-        if text and (gap > 0 or not set(text) <= _CRENGINE_WHITESPACE)
+        if text and (gap > 0 or not _blank(text))
     )
 
 
+def _blank(text: str) -> bool:
+    """The text holds only crengine whitespace."""
+    return set(text) <= _CRENGINE_WHITESPACE
+
+
 def _in_pre(element: Element) -> bool:
-    return any(local_name(node) == "pre" for node in chain([element], element.iterancestors()))
+    return any(local_name(node) == "pre" for node in lineage(element))
+
+
+def _raw_positions(element: Element, text: str) -> Sequence[int]:
+    """The raw position of each offset crengine stores in a text node, then its end.
+
+    Inside pre every raw position is an offset; elsewhere whitespace runs collapse.
+    """
+    return range(len(text) + 1) if _in_pre(element) else _collapsed_starts(text)
 
 
 def _collapsed_starts(text: str) -> tuple[int, ...]:
@@ -227,3 +299,122 @@ def _collapsed_starts(text: str) -> tuple[int, ...]:
         or text[position - 1] not in _CRENGINE_WHITESPACE
     )
     return (*starts, len(text))
+
+
+# crengine's text nodes of an element in the body, by gap: their number and text. An element
+# outside the body has none that an xpointer can name.
+type _TextNodes = dict[int, tuple[int, str]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Place:
+    """A point inside a visible text node, where an xpointer can name it.
+
+    The offset counts the collapsed code points that start before the point, so a point
+    inside a whitespace run lies after the run's one space; inside pre it is the raw one.
+    The length is the node's offset at its end, and several tells whether the element has
+    more than one text node.
+    """
+
+    point: TreePoint
+    number: int
+    several: bool
+    offset: int
+    length: int
+
+
+def _place(point: TreePoint, nodes: _TextNodes) -> _Place:
+    number, text = nodes[point.boundary.gap]
+    raw_positions = _raw_positions(point.boundary.element, text)
+    offset = bisect_left(raw_positions, point.boundary.offset)
+    return _Place(point, number, len(nodes) > 1, offset, len(raw_positions) - 1)
+
+
+def _landed(place: _Place | None, point: TreePoint, purpose: str) -> _Place:
+    if place is None:
+        raise UnformattableError(
+            f"Spine item {point.spine_index + 1} has no visible text {purpose}"
+        )
+    return place
+
+
+def _covering(place: _Place | None, *, forward: bool) -> _Place | None:
+    """The place unless a range end there covers none of its node.
+
+    A start (forward) covers none at the node's end, an end (backward) none at its start.
+    """
+    if place is None or place.offset == (place.length if forward else 0):
+        return None
+    return place
+
+
+def _inside(point: TreePoint) -> _Place | None:
+    """The point itself when it lies in a visible text node."""
+    boundary = point.boundary
+    nodes = _text_nodes(boundary.element, _body(point))
+    return _place(point, nodes) if _visible(point, boundary.element, boundary.gap, nodes) else None
+
+
+def _nearest(point: TreePoint, *, forward: bool) -> _Place | None:
+    """The start of the first visible text node after the point's gap (forward), or the end
+    of the last one before it.
+    """
+    body = _body(point)
+    known: dict[Element, _TextNodes] = {}
+    for element, gap in gaps_from(point.boundary.element, point.boundary.gap, forward=forward):
+        if element not in known:
+            known[element] = _text_nodes(element, body)
+        nodes = known[element]
+        if _visible(point, element, gap, nodes):
+            position = 0 if forward else len(nodes[gap][1])
+            found = TreePoint(point.book, point.spine_index, Boundary(element, gap, position))
+            return _place(found, nodes)
+    return None
+
+
+def _body(point: TreePoint) -> Element | None:
+    document = point.book.documents[point.spine_index]
+    return None if document is None else child_by_name(document, "body", 1)
+
+
+def _text_nodes(element: Element, body: Element | None) -> _TextNodes:
+    if body is None or body not in lineage(element):
+        return {}
+    numbered = enumerate(_crengine_text_nodes(element), start=1)
+    return {gap: (number, text) for number, (gap, text) in numbered}
+
+
+def _visible(point: TreePoint, element: Element, gap: int, nodes: _TextNodes) -> bool:
+    """A text node at the gap holds more than crengine whitespace and counts more than zero
+    in the book's offsets.
+    """
+    if gap not in nodes or _blank(nodes[gap][1]):
+        return False
+    text = nodes[gap][1]
+    index = point.book.index
+    start = index.offset_of(point.spine_index, Boundary(element, gap, 0))
+    return start != index.offset_of(point.spine_index, Boundary(element, gap, len(text)))
+
+
+def _spell(place: _Place) -> XPointer:
+    """The xpointer of a place, with an index only where a name or text() repeats.
+
+    DocFragment carries the 1-based spine index only when the book has several spine items.
+    """
+    point = place.point
+    several = len(point.book.documents) > 1
+    fragment = f"DocFragment[{point.spine_index + 1}]" if several else "DocFragment"
+    below_body = list(pairwise(lineage(point.boundary.element)))[-2::-1]
+    steps = "".join(f"/{_step(node, parent)}" for node, parent in below_body)
+    text = f"text()[{place.number}]" if place.several else "text()"
+    written = f"/body/{fragment}/body{steps}/{text}.{place.offset}"
+    try:
+        return XPointer(written)
+    except ParseError as error:
+        raise UnformattableError(f"An element name has no xpointer form: {written!r}") from error
+
+
+def _step(element: Element, parent: Element) -> str:
+    name = local_name(element)
+    same_name = children_named(parent, name)
+    return name if len(same_name) == 1 else f"{name}[{same_name.index(element) + 1}]"

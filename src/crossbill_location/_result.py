@@ -19,6 +19,10 @@ class EpubError(LocationError):
     pass
 
 
+class UnformattableError(LocationError):
+    pass
+
+
 @total_ordering
 class Confidence(Enum):
     EXACT = 4

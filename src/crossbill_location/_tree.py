@@ -1,4 +1,6 @@
+from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import islice, pairwise
 
 from lxml import etree
 from lxml.etree import _Element  # pyright: ignore[reportPrivateUsage]
@@ -57,7 +59,41 @@ def element_index(element: Element) -> int:
     return element_children(parent).index(element)
 
 
+def lineage(element: Element) -> tuple[Element, ...]:
+    """The element, then its ancestors up to the root."""
+    return (element, *element.iterancestors())
+
+
+def children_named(parent: Element, name: str) -> tuple[Element, ...]:
+    """The parent's child elements with a local name, in document order."""
+    return tuple(parent.iterchildren(f"{{*}}{name}"))
+
+
 def child_by_name(parent: Element, name: str, index: int) -> Element | None:
     """The index-th child element with a local name, counted from 1, or None."""
-    matches = [child for child in element_children(parent) if local_name(child) == name]
+    matches = children_named(parent, name)
     return matches[index - 1] if 1 <= index <= len(matches) else None
+
+
+def gaps_from(element: Element, gap: int, *, forward: bool) -> Iterator[tuple[Element, int]]:
+    """Every gap of the document after (forward) or before one gap of an element.
+
+    The gaps come nearest first, in document order or its reverse.
+    """
+    yield from islice(_gaps_onward(element, gap, forward=forward), 1, None)
+    for child, parent in pairwise(lineage(element)):
+        next_gap = element_index(child) + 1 if forward else element_index(child)
+        yield from _gaps_onward(parent, next_gap, forward=forward)
+
+
+def _gaps_onward(element: Element, gap: int, *, forward: bool) -> Iterator[tuple[Element, int]]:
+    """One gap of an element, then the element's later or earlier gaps and those below them."""
+    yield element, gap
+    children = element_children(element)
+    next_gaps = range(gap + 1, len(children) + 1) if forward else range(gap - 1, -1, -1)
+    for next_gap in next_gaps:
+        child = children[next_gap - 1] if forward else children[next_gap]
+        yield from _gaps_onward(
+            child, 0 if forward else len(element_children(child)), forward=forward
+        )
+        yield element, next_gap

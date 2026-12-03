@@ -6,7 +6,14 @@ A Python library that takes an EPUB as bytes and answers position questions abou
 
 ```python
 from crossbill_location import Book
-from crossbill_location.xpoint import XPointer, XPointerRange, resolve, resolve_range
+from crossbill_location.xpoint import (
+    XPointer,
+    XPointerRange,
+    format,
+    format_range,
+    resolve,
+    resolve_range,
+)
 
 book = Book.from_bytes(epub_bytes)  # raises EpubError
 book.length  # characters in the whole book
@@ -19,7 +26,12 @@ found.confidence  # Confidence.EXACT
 end = XPointer.parse("/body/DocFragment[3]/body/p[2]/text().40")
 span = resolve_range(book, XPointerRange(start, end)).value
 span.end.offset - span.start.offset  # characters between the two points
+
+str(format(found.value))  # "/body/DocFragment[3]/body/p[2]/text().14"; raises UnformattableError
+format_range(span)  # XPointerRange(start, end), each end moved into visible text if outside it
 ```
+
+`format` writes the xpointer KOReader writes. A point outside visible text, such as on an image or between paragraphs, moves to the start of the next text in its spine document, or to the end of the previous text when none follows.
 
 An offset counts the text a reader sees: whitespace runs collapse to one character, text in `pre` counts as written, `<br>` counts one, and images and invisible characters such as the soft hyphen count zero. A change that can move any offset is a major version.
 

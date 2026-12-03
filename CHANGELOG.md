@@ -2,6 +2,14 @@
 
 Versions follow semantic versioning, with one addition: any change that can move an offset in any book is a major version, because callers store offsets and must recompute them when they upgrade.
 
+## 1.1.0 - 2026-12-03
+
+### Added
+
+- `crossbill_location.xpoint.format` and `format_range` write the text-form xpointer that KOReader writes, so `format(resolve(book, x).value)` gives back a KOReader text-form string unchanged when it resolves as `EXACT` into visible text. A step, `text()` and `DocFragment` carry an index only when crengine writes one, and the offset counts crengine's collapsed code points, raw inside `pre`.
+- A point outside visible text moves to the start of the next visible text node in its spine document, or else to the end of the previous one. A span's start moves forward and its end moves back, also from the edge of a text node that the span covers none of. Visible text holds more than whitespace and counts more than zero, so `script`, `style`, hidden elements, images and line breaks never hold an xpointer.
+- `UnformattableError`, a `LocationError` raised only by formatting: when a point's spine document has no visible text, when a span end finds none on its side, when a span covers none, or when an element on the path has a name the xpointer grammar does not hold. A span whose ends are two different points at the same offset covers no visible text.
+
 ## 1.0.0 - 2026-12-01
 
 First release.
