@@ -168,6 +168,13 @@ def parsed(book: Book) -> ParsedBook:
     return book
 
 
+def tree_point(point: Point) -> TreePoint:
+    """Raises TypeError for a Point that the library did not make."""
+    if not isinstance(point, TreePoint):
+        raise TypeError(f"{type(point).__name__} is not a Point made by this library")
+    return point
+
+
 def _parse_spine_item(item: SpineItem) -> Element | None:
     if item.media_type not in _DOCUMENT_MEDIA_TYPES:
         return None

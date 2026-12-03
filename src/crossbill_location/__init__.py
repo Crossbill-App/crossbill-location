@@ -5,6 +5,7 @@ from crossbill_location._result import (
     LocationError,
     ParseError,
     Resolved,
+    UnformattableError,
     UnresolvedError,
 )
 
@@ -18,5 +19,6 @@ __all__ = [
     "Point",
     "Resolved",
     "Span",
+    "UnformattableError",
     "UnresolvedError",
 ]
