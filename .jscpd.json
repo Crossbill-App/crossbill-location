@@ -1,7 +1,8 @@
 {
   "path": [
     "src",
-    "tests"
+    "tests",
+    "validation"
   ],
   "gitignore": true,
   "format": [

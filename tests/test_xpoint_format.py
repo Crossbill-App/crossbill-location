@@ -1,7 +1,7 @@
 from typing import cast
 
 import pytest
-from book_helpers import XHTML, book, document_ends, point, root, sampled_points
+from book_helpers import XHTML, book, has_text, point, root, sampled_points
 from corpus_pins import CORPUS_NAMES, corpus_book
 from epub_archive import ManifestItem, epub_archive
 
@@ -320,16 +320,11 @@ def in_visible_text(point: TreePoint) -> bool:
     return in_body and text.strip(" \t\n\r") != "" and start.offset != end.offset
 
 
-def shows_text(parsed_book: ParsedBook, spine_index: int) -> bool:
-    start, end = document_ends(parsed_book, spine_index)
-    return start.offset != end.offset
-
-
 def check_round_trip(point: TreePoint) -> None:
     try:
         written = format(point)
     except UnformattableError:
-        assert not shows_text(point.book, point.spine_index)
+        assert not has_text(point.book, point.spine_index)
         return
     found = resolve(point.book, written)
     assert found.confidence is Confidence.EXACT

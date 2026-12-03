@@ -1,4 +1,4 @@
-.PHONY: help check test lint format format-check duplication-check pin-corpus
+.PHONY: help check test lint format format-check duplication-check pin-corpus validate-corpus
 
 export UV_LOCKED := 1
 
@@ -29,3 +29,6 @@ node_modules/.package-lock.json: package.json package-lock.json
 
 pin-corpus: ## Rewrite the pinned corpus offsets; only for a deliberate offset change
 	uv run python tests/pin_corpus.py
+
+validate-corpus: ## Check the library against a private corpus: make validate-corpus CORPUS=<folder>
+	uv run python -m validation "$(CORPUS)"

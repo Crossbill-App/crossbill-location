@@ -2,6 +2,16 @@
 
 Versions follow semantic versioning, with one addition: any change that can move an offset in any book is a major version, because callers store offsets and must recompute them when they upgrade.
 
+## 1.3.0 - 2026-12-03
+
+### Added
+
+- `crossbill_location.readium`: `Locator`, with its `Locations` and `Text`, a typed mirror of the Readium Locator JSON. `Locator.from_json` raises `ParseError` for a value that is not an object, a missing `href`, an ill-typed field or a progression that is not a finite number, drops unknown keys and reads `null` as no value; `to_json` writes the fields that have a value.
+- `readium.resolve` and `resolve_range` find the Locator's quote in the rendered text of the spine document that `href` names, comparing in the comparison form of `span.matches`. The match runs from its first visible character to its last, so whitespace at the quote's edges is never part of it. A quote that occurs once is `EXACT`; of several occurrences, the one with `before` directly before it and `after` directly after it is `EXACT` when it is the only one that fits, and otherwise the first fitting occurrence, or else the first one, is `AMBIGUOUS`. A context cut short by the document's start or end fits when its shorter side matches. An empty highlight is a caret where `before` ends, after the whitespace it ends with, or where `after` starts. A Locator without text resolves by its progression to `book.point_at` of that share of the document, as `APPROXIMATE`; a progression that is not a finite number raises `UnresolvedError`. A context may be cut anywhere on its far side, also inside a character cluster or a UTF-16 surrogate pair, and a caret may lie inside a cluster. A quote or context that is not in the document raises `UnresolvedError`; there is no fuzzy matching. `cssSelector` and `fragments` are ignored.
+- `href` names a spine document by its container path, percent-decoded first and else literal, after dropping a fragment, a query and a leading `/`. When the spine lists the same file more than once, the `href` names its first listing. Any other `href`, or one that names a spine item that is not a document, raises `UnresolvedError`.
+- `readium.format` and `format_range` write `href` (the container path, percent-encoded), `type` (the spine item's media type), `locations.progression` (the start's share of its document), `locations.cssSelector` (the deepest element holding both ends, as `#id` for a unique id that needs no escaping, else `tag:nth-child(n)` steps from an id or `body`) and `text`: the span's text with up to 40 characters of its document's rendered text on each side, or an empty highlight for a point. A span across spine documents raises `UnformattableError`.
+- `book.point_at(offset)` gives the point directly before the character at that offset, the last in document order of all points at the offset, or the end of the book for the book's length. `book.point_at(o).offset == o`; an offset outside 0 to `book.length` raises `ValueError`, and so does every offset, 0 included, of a book whose spine holds no document.
+
 ## 1.2.0 - 2026-12-03
 
 ### Added

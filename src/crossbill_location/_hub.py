@@ -9,7 +9,14 @@ from crossbill_location._match import same_text
 from crossbill_location._offsets import OffsetIndex
 from crossbill_location._parse import parse_document
 from crossbill_location._result import EpubError
-from crossbill_location._tree import Boundary, Element, element_index
+from crossbill_location._tree import (
+    Boundary,
+    Element,
+    element_index,
+    end_boundary,
+    lineage,
+    start_boundary,
+)
 
 Offset = NewType("Offset", int)
 
@@ -31,6 +38,16 @@ class Book(ABC):
     @property
     @abstractmethod
     def length(self) -> Offset: ...
+
+    @abstractmethod
+    def point_at(self, offset: Offset) -> "Point":
+        """The point directly before the character with that index.
+
+        Of all points that share the offset it is the last in document order. For the
+        book's length it is the end of the book. Raises ValueError for an offset outside
+        0 to the book's length, and for every offset of a book whose spine holds no
+        document, since such a book has no points.
+        """
 
 
 class Point(ABC):
@@ -90,7 +107,7 @@ class Span:
         Raises TypeError for a Point that the library did not make.
         """
         start, end = tree_point(self.start), tree_point(self.end)
-        return start.book.index.text(start.offset, end.offset)
+        return start.book.text(start.offset, end.offset)
 
     def matches(self, expected: str) -> bool:
         """Whether the span's text equals expected.
@@ -102,22 +119,111 @@ class Span:
         return same_text(self.text(), expected)
 
 
+@dataclass(frozen=True, slots=True)
+class Resource:
+    """A spine item's path in the container and its media type."""
+
+    path: str
+    media_type: str
+
+
 @final
 @dataclass(frozen=True, slots=True, eq=False)
 class ParsedBook(Book):
     """The only kind of Book the library makes: its trees and their offset index."""
 
+    resources: tuple[Resource, ...]
     documents: tuple[Element | None, ...]
     index: OffsetIndex
 
     @classmethod
     def parse(cls, data: bytes) -> "ParsedBook":
-        documents = tuple(_parse_spine_item(item) for item in read_spine(data))
-        return cls(documents, OffsetIndex.build(documents))
+        spine = read_spine(data)
+        documents = tuple(_parse_spine_item(item) for item in spine)
+        resources = tuple(Resource(item.path, item.media_type) for item in spine)
+        return cls(resources, documents, OffsetIndex.build(documents))
 
     @property
     def length(self) -> Offset:
         return Offset(self.index.length)
+
+    def point_at(self, offset: int) -> "TreePoint":
+        _check_offset(offset, self.length)
+        if offset == self.length:
+            return self._end()
+        spine_index, before, _ = self.index.around(offset)
+        return TreePoint(self, spine_index, before)
+
+    def point_after(self, offset: int) -> "TreePoint":
+        """The point directly after the character with that index, the first of all points
+        at the next offset.
+
+        Raises ValueError for an offset outside 0 to below the book's length.
+        """
+        _check_offset(offset, self.length - 1)
+        spine_index, _, after = self.index.around(offset)
+        return TreePoint(self, spine_index, after)
+
+    def point_in_document(self, spine_index: int, offset: int) -> "TreePoint":
+        """The point at an offset of a spine document that lies in that document.
+
+        Inside the document it is the point point_at gives. At the document's end, where
+        point_at gives a point of a later document, it is the point directly after the
+        document's last character, and in a document without text its first point.
+        Raises ValueError when the spine item is not a document or the offset is outside it.
+        """
+        start, end = self.index.document_range(spine_index)
+        _check_offset(offset, end, lowest=start)
+        if offset < end:
+            return self.point_at(offset)
+        if start < end:
+            return self.point_after(end - 1)
+        root = self.documents[spine_index]
+        if root is None:
+            raise ValueError(f"Spine item {spine_index} is not a document")
+        return TreePoint(self, spine_index, start_boundary(root))
+
+    def document_range(self, spine_index: int) -> tuple[Offset, Offset]:
+        """The offsets where a spine document starts and ends.
+
+        Raises ValueError when the spine item is not a document.
+        """
+        start, end = self.index.document_range(spine_index)
+        return Offset(start), Offset(end)
+
+    def counted_text(self, start: int, end: int) -> str:
+        """The rendered text between two offsets with exactly one code point per offset:
+        code point i is at offset start + i.
+
+        Unlike text(), it has no newline for a block edge.
+        """
+        return self.index.counted_text(start, end)
+
+    def text(self, start: int, end: int) -> str:
+        """The rendered text between two offsets, as span.text() gives it.
+
+        Unlike counted_text(), it has one newline where one or more block edges lie
+        between two characters, so its code points do not line up with offsets.
+        """
+        return self.index.text(start, end)
+
+    def past_whitespace(
+        self, spine_index: int, offset: int, count: int, *, forward: bool
+    ) -> Offset:
+        """The offset past up to count characters of rendered whitespace from an offset,
+        forward or backward, without leaving the spine document.
+
+        The whitespace is counted as text() renders it, a block edge as one newline.
+        Raises ValueError when the spine item is not a document.
+        """
+        return Offset(self.index.past_whitespace(spine_index, offset, count, forward=forward))
+
+    def _end(self) -> "TreePoint":
+        for spine_index in reversed(range(len(self.documents))):
+            document = self.documents[spine_index]
+            if document is not None:
+                return TreePoint(self, spine_index, end_boundary(document))
+        raise ValueError("The book has no spine document, so it has no points")
 
 
 @final
@@ -195,6 +301,11 @@ def tree_point(point: Point) -> TreePoint:
     return point
 
 
+def _check_offset(offset: int, highest: int, *, lowest: int = 0) -> None:
+    if not lowest <= offset <= highest:
+        raise ValueError(f"Offset {offset} is outside {lowest} to {highest}")
+
+
 def _parse_spine_item(item: SpineItem) -> Element | None:
     if item.media_type not in _DOCUMENT_MEDIA_TYPES:
         return None
@@ -212,6 +323,6 @@ def _position_key(boundary: Boundary) -> _Key:
     position. Gap g lies before child g and after child g - 1, and 2g sorts the same way
     against 2g + 1 and 2g - 1.
     """
-    ancestry = reversed([boundary.element, *boundary.element.iterancestors()])
+    ancestry = reversed(lineage(boundary.element))
     steps = (2 * element_index(element) + 1 for element in list(ancestry)[1:])
     return (*steps, 2 * boundary.gap, boundary.offset)
