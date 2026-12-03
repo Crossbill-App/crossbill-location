@@ -1,15 +1,13 @@
-from collections.abc import Iterator
-from itertools import islice
 from typing import cast
 
 import pytest
-from book_helpers import XHTML, book, point, root
-from corpus_pins import CORPUS, corpus_book
+from book_helpers import XHTML, book, document_ends, point, root, sampled_points
+from corpus_pins import CORPUS_NAMES, corpus_book
 from epub_archive import ManifestItem, epub_archive
 
 from crossbill_location._hub import Book, ParsedBook, Point, Span, TreePoint, parsed
 from crossbill_location._result import Confidence, UnformattableError
-from crossbill_location._tree import Boundary, Element, element_children, gap_texts, local_name
+from crossbill_location._tree import Boundary, element_children, gap_texts, local_name
 from crossbill_location.xpoint import XPointer, format, format_range, resolve
 
 Place = tuple[str, int, int]
@@ -304,20 +302,6 @@ def test_formatting_a_resolved_koreader_xpointer_gives_the_same_string(
     assert str(format(resolve(parsed_book, XPointer.parse(text)).value)) == text
 
 
-# Every seventh sample keeps the corpus test fast. Most gaps give three samples, and seven
-# shares no factor with three, so starts, middles and ends are all picked.
-SAMPLE_STRIDE = 7
-
-
-def gap_samples(element: Element) -> Iterator[Boundary]:
-    """The start, middle and end of every gap under an element."""
-    for child in element_children(element):
-        yield from gap_samples(child)
-    for gap, text in enumerate(gap_texts(element)):
-        for position in sorted({0, len(text) // 2, len(text)}):
-            yield Boundary(element, gap, position)
-
-
 def gap_ends(point: TreePoint) -> tuple[TreePoint, TreePoint]:
     boundary = point.boundary
     length = len(gap_texts(boundary.element)[boundary.gap])
@@ -337,9 +321,7 @@ def in_visible_text(point: TreePoint) -> bool:
 
 
 def shows_text(parsed_book: ParsedBook, spine_index: int) -> bool:
-    document = root(parsed_book, spine_index)
-    start = TreePoint(parsed_book, spine_index, Boundary(document, 0, 0))
-    end = TreePoint(parsed_book, spine_index, Boundary(document, len(gap_texts(document)) - 1, 0))
+    start, end = document_ends(parsed_book, spine_index)
     return start.offset != end.offset
 
 
@@ -358,11 +340,7 @@ def check_round_trip(point: TreePoint) -> None:
         assert found.value.offset == point.offset
 
 
-@pytest.mark.parametrize("name", sorted(path.name for path in CORPUS.glob("*.epub")))
+@pytest.mark.parametrize("name", CORPUS_NAMES)
 def test_corpus_points_format_to_xpointers_that_resolve_back(name: str) -> None:
-    parsed_book = corpus_book(name)
-    for spine_index, document in enumerate(parsed_book.documents):
-        if document is None:
-            continue
-        for boundary in islice(gap_samples(document), None, None, SAMPLE_STRIDE):
-            check_round_trip(TreePoint(parsed_book, spine_index, boundary))
+    for sample in sampled_points(corpus_book(name)):
+        check_round_trip(sample)

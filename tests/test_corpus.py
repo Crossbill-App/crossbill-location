@@ -1,5 +1,5 @@
 import pytest
-from corpus_pins import CORPUS, BookPins, boundary_at, corpus_book, load_pins
+from corpus_pins import CORPUS_NAMES, BookPins, boundary_at, corpus_book, load_pins
 
 from crossbill_location._hub import TreePoint
 
@@ -7,7 +7,7 @@ PINNED = load_pins()
 
 
 def test_every_corpus_book_is_pinned() -> None:
-    assert set(PINNED) == {path.name for path in CORPUS.glob("*.epub")}
+    assert set(PINNED) == set(CORPUS_NAMES)
 
 
 @pytest.mark.parametrize(("name", "pinned"), sorted(PINNED.items()), ids=sorted(PINNED))

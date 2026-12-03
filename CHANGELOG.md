@@ -2,6 +2,13 @@
 
 Versions follow semantic versioning, with one addition: any change that can move an offset in any book is a major version, because callers store offsets and must recompute them when they upgrade.
 
+## 1.2.0 - 2026-12-03
+
+### Added
+
+- `span.text()` gives the text between a span's two points as the offset rule counts it: one character per offset, with a whitespace sequence collapsed to one space, `pre` text as written and `<br>` as a newline. Images, `head`, `script`, `style`, hidden elements and ignorable code points give nothing. One newline joins two pieces of text that one or more block edges separate, including the edge between two spine documents, and the text never starts or ends with such a newline. A span whose two ends share an offset gives "".
+- `span.matches(expected)` tells whether `expected` is the span's text, comparing both in Unicode decomposed form (NFD) with ignorable code points and all whitespace removed, so line breaks, no-break spaces and soft hyphens in `expected` do not matter.
+
 ## 1.1.0 - 2026-12-03
 
 ### Added

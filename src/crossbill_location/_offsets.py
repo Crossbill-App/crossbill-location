@@ -1,10 +1,12 @@
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
-from itertools import accumulate, chain, groupby
+from itertools import accumulate, batched, chain, groupby, pairwise
 from typing import Self
 
+from crossbill_location._ignorable import IGNORABLE, IGNORABLES
 from crossbill_location._tree import (
     Boundary,
     Element,
@@ -73,38 +75,14 @@ _EMBEDDED = frozenset({"img", "audio", "video", "object", "canvas", "iframe", "e
 _UNCOUNTED = frozenset({"head", "script", "style"})
 _MATHML_ANNOTATIONS = frozenset({"annotation", "annotation-xml"})
 
-# Unicode's Default_Ignorable_Code_Point property as of Unicode 18.0.0: code points that
-# render nothing on their own, such as the soft hyphen and zero-width spaces.
-_IGNORABLE_RANGES = (
-    (0x00AD, 0x00AD),
-    (0x034F, 0x034F),
-    (0x061C, 0x061C),
-    (0x115F, 0x1160),
-    (0x17B4, 0x17B5),
-    (0x180B, 0x180F),
-    (0x200B, 0x200F),
-    (0x202A, 0x202E),
-    (0x2060, 0x206F),
-    (0x3164, 0x3164),
-    (0xFE00, 0xFE0F),
-    (0xFEFF, 0xFEFF),
-    (0xFFA0, 0xFFA0),
-    (0xFFF0, 0xFFF8),
-    (0x1BCA0, 0x1BCA3),
-    (0x1D173, 0x1D17A),
-    (0xE0000, 0xE0FFF),
-)
-_IGNORABLE = (
-    "[" + "".join(f"\\U{first:08X}-\\U{last:08X}" for first, last in _IGNORABLE_RANGES) + "]"
-)
 _WHITESPACE = r"[ \t\n\r]"
+_WHITESPACE_CODE_POINT = re.compile(_WHITESPACE)
 
-_IGNORABLES = re.compile(f"{_IGNORABLE}+")
-_LEADING_IGNORABLES = re.compile(f"{_IGNORABLE}*")
+_LEADING_IGNORABLES = re.compile(f"{IGNORABLE}*")
 # A whitespace sequence may hold ignorable code points, which do not split it, or else
 # a run of ignorable code points on its own.
 _SEQUENCE_OR_IGNORABLES = re.compile(
-    f"(?P<sequence>{_WHITESPACE}(?:{_WHITESPACE}|{_IGNORABLE})*)|{_IGNORABLE}+"
+    f"(?P<sequence>{_WHITESPACE}(?:{_WHITESPACE}|{IGNORABLE})*)|{IGNORABLE}+"
 )
 
 # XML forbids U+0000 in a document, so it never occurs in parsed text and can stand for
@@ -184,24 +162,30 @@ class _DocumentIndex:
 class OffsetIndex:
     """The offset rule applied once to every spine document of a book."""
 
-    def __init__(self, documents: Sequence[_DocumentIndex | None], length: int) -> None:
+    def __init__(
+        self, documents: Sequence[_DocumentIndex | None], text: str, breaks: Sequence[int]
+    ) -> None:
+        """Code point i of the text sits at offset i. Breaks are the sorted block edges."""
         self._documents = tuple(documents)
-        self._length = length
+        self._text = text
+        self._breaks = tuple(breaks)
 
     @classmethod
     def build(cls, documents: Sequence[Element | None]) -> Self:
         """Index the documents in spine order. None stands for a non-document item."""
         indexes: list[_DocumentIndex | None] = []
+        text: list[str] = []
+        breaks: set[int] = set()
         start = 0
         for root in documents:
-            index = None if root is None else _index_document(root, start)
+            index = None if root is None else _index_document(root, start, text, breaks)
             indexes.append(index)
             start = start if index is None else index.end
-        return cls(indexes, start)
+        return cls(indexes, "".join(text), sorted(breaks))
 
     @property
     def length(self) -> int:
-        return self._length
+        return len(self._text)
 
     def offset_of(self, spine_index: int, boundary: Boundary) -> int:
         """Raises ValueError when the boundary is not a place in that spine document."""
@@ -211,6 +195,14 @@ class OffsetIndex:
         if document is None:
             raise ValueError(f"Spine item {spine_index} is not a document")
         return document.offset_of(boundary)
+
+    def text(self, start: int, end: int) -> str:
+        """The rendered text between two offsets of the book.
+
+        One newline joins the text on the two sides of one or more breaks.
+        """
+        inner = self._breaks[bisect_right(self._breaks, start) : bisect_left(self._breaks, end)]
+        return "\n".join(self._text[first:last] for first, last in pairwise([start, *inner, end]))
 
 
 def _check_position(boundary: Boundary, gap_lengths: Sequence[int]) -> None:
@@ -298,7 +290,7 @@ def _run_with_dropped_spans(
 
 def _raw_dropped_spans(joined: str) -> Iterator[_Span]:
     """The code points of a raw run that count zero: its ignorable code points."""
-    return (match.span() for match in _IGNORABLES.finditer(joined))
+    return (match.span() for match in IGNORABLES.finditer(joined))
 
 
 def _dropped_spans(joined: str) -> Iterator[_Span]:
@@ -328,7 +320,19 @@ def _clip(spans: Sequence[_Span], start: int, end: int) -> tuple[_Span, ...]:
     )
 
 
-def _index_document(root: Element, start: int) -> _DocumentIndex:
+def _rendered(token: _Text, dropped: tuple[_Span, ...]) -> str:
+    """The code points of a text that count one, a collapsed whitespace sequence as a space.
+
+    Outside raw text, a whitespace code point that counts is the one that carries its
+    whole sequence, so each of them stands for a collapsed sequence.
+    """
+    cuts = [0, *chain.from_iterable(dropped), len(token.text)]
+    kept = "".join(token.text[start:end] for start, end in batched(cuts, 2))
+    return kept if token.raw else _WHITESPACE_CODE_POINT.sub(" ", kept)
+
+
+def _index_document(root: Element, start: int, text: list[str], breaks: set[int]) -> _DocumentIndex:
+    """Index one document from an offset, adding its rendered text and block edges."""
     tokens = chain([_RUN_BOUNDARY], _tokens(root, raw=False), [_RUN_BOUNDARY])
     gaps: dict[Element, list[_Gap]] = {}
     placed: dict[Element, int] = {}
@@ -336,10 +340,15 @@ def _index_document(root: Element, start: int) -> _DocumentIndex:
     for token, dropped in _with_dropped_spans(tokens):
         if isinstance(token, _Text):
             gaps.setdefault(token.element, []).append(_Gap(offset, len(token.text), dropped))
-            offset += len(token.text) - sum(end - begin for begin, end in dropped)
+            text.append(_rendered(token, dropped))
+            offset += len(text[-1])
         elif isinstance(token, _Placed):
             placed[token.element] = offset
-            offset += 1 if token.atom is _Atom.LINE_BREAK else 0
+            if token.atom is _Atom.LINE_BREAK:
+                text.append("\n")
+                offset += 1
+        else:
+            breaks.add(offset)
     return _DocumentIndex(
         root,
         {element: tuple(element_gaps) for element, element_gaps in gaps.items()},

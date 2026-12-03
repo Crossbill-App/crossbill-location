@@ -17,3 +17,12 @@ def boundaries_in_order(element: Element) -> Iterator[Boundary]:
             yield from boundaries_in_order(children[gap - 1])
         for position in range(len(text) + 1):
             yield Boundary(element, gap, position)
+
+
+def gap_samples(element: Element) -> Iterator[Boundary]:
+    """The start, middle and end of every gap under an element."""
+    for child in element_children(element):
+        yield from gap_samples(child)
+    for gap, text in enumerate(gap_texts(element)):
+        for position in sorted({0, len(text) // 2, len(text)}):
+            yield Boundary(element, gap, position)

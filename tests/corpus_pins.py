@@ -10,6 +10,7 @@ from crossbill_location._tree import Boundary, Element, element_children, elemen
 
 CORPUS = Path(__file__).parent / "corpus"
 PINS = CORPUS / "pins.json"
+CORPUS_NAMES = sorted(path.name for path in CORPUS.glob("*.epub"))
 
 
 @dataclass(frozen=True, slots=True)

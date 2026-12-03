@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import NewType, NoReturn, final
 
 from crossbill_location._epub import SpineItem, read_spine
+from crossbill_location._match import same_text
 from crossbill_location._offsets import OffsetIndex
 from crossbill_location._parse import parse_document
 from crossbill_location._result import EpubError
@@ -80,6 +81,25 @@ class Span:
     def __post_init__(self) -> None:
         if self.end < self.start:
             raise ValueError("A span runs forward, but its end comes before its start")
+
+    def text(self) -> str:
+        """The rendered text between the two points.
+
+        It holds the characters the offsets count, with whitespace collapsed to one space,
+        and one newline where one or more block edges lie between two characters.
+        Raises TypeError for a Point that the library did not make.
+        """
+        start, end = tree_point(self.start), tree_point(self.end)
+        return start.book.index.text(start.offset, end.offset)
+
+    def matches(self, expected: str) -> bool:
+        """Whether the span's text equals expected.
+
+        The comparison ignores whitespace and invisible code points, and treats composed
+        and decomposed characters as equal. A span without text matches empty text.
+        Raises TypeError for a Point that the library did not make.
+        """
+        return same_text(self.text(), expected)
 
 
 @final
