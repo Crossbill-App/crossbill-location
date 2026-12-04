@@ -2,11 +2,13 @@
 
 Versions follow semantic versioning, with one addition: any change that can move an offset in any book is a major version, because callers store offsets and must recompute them when they upgrade.
 
-## Unreleased
+## 1.4.0 - 2026-12-04
 
 ### Added
 
 - `crossbill_location.href.resolve(book, href)` gives the point a link into the book leads to, as a table of contents writes one. The href names a spine document by its container path, as a Readium Locator's `href` does, and may carry a fragment. Without a fragment the point is the start of the document's `body`. A fragment names the first element with that `id`, or else the first `<a>` with that `name`, percent-decoded first and else literal, and the point is directly before the element's first content. Both are `EXACT`. A fragment the document lacks gives the start of the `body` as `APPROXIMATE`. An href that names no spine item, or a spine item that is not a document, raises `UnresolvedError`.
+
+- `crossbill_location.xpoint.format_element(point)` writes the element-form xpointer of a point directly before an element's first content: the path to the element without a text position, such as `/body/DocFragment[3]/body/div/h2`. A step and `DocFragment` carry an index by the rules of `format`. It needs no visible text, so it also names a place in a document that holds only an image, and `resolve` gives the same point back as `EXACT`. Every point `href.resolve` returns has this form, unless its element is outside the `body`. A point anywhere else, an element outside the `body`, or an element name the xpointer grammar does not hold raises `UnformattableError`.
 
 ## 1.3.1 - 2026-12-03
 
