@@ -183,6 +183,30 @@ def format(point: Point) -> XPointer:
     return _spell(_landed(place, found, f"for a point at offset {found.offset}"))
 
 
+def format_element(point: Point) -> XPointer:
+    """The element-form xpointer of a point directly before an element's first content.
+
+    It is the path to that element without a text position, such as
+    /body/DocFragment[3]/body/div/h2, and it resolves back to the same point. Unlike format
+    it needs no visible text, so it also names a place in a document that holds only an
+    image. Raises UnformattableError when the point is anywhere else, when its element is
+    outside the body or when an element on its path has a name the xpointer grammar does
+    not hold, and TypeError for a Point the library did not make.
+    """
+    found = tree_point(point)
+    if found.boundary != start_boundary(found.boundary.element):
+        raise UnformattableError(
+            f"The point at offset {found.offset} is not directly before an element's first content"
+        )
+    body = _body(found)
+    if body is None or body not in lineage(found.boundary.element):
+        raise UnformattableError(
+            f"The point at offset {found.offset} is outside the body of spine item "
+            f"{found.spine_index + 1}"
+        )
+    return _written(_element_path(found))
+
+
 def format_range(span: Span) -> XPointerRange:
     """The text-form xpointers that KOReader writes for a span.
 
@@ -398,21 +422,29 @@ def _visible(point: TreePoint, element: Element, gap: int, nodes: _TextNodes) ->
 
 
 def _spell(place: _Place) -> XPointer:
-    """The xpointer of a place, with an index only where a name or text() repeats.
+    """The xpointer of a place, with an index only where a name or text() repeats."""
+    text = f"text()[{place.number}]" if place.several else "text()"
+    return _written(f"{_element_path(place.point)}/{text}.{place.offset}")
+
+
+def _element_path(point: TreePoint) -> str:
+    """The path to the element of a point in the body, with an index only where a name
+    repeats among siblings.
 
     DocFragment carries the 1-based spine index only when the book has several spine items.
     """
-    point = place.point
     several = len(point.book.documents) > 1
     fragment = f"DocFragment[{point.spine_index + 1}]" if several else "DocFragment"
     below_body = list(pairwise(lineage(point.boundary.element)))[-2::-1]
     steps = "".join(f"/{_step(node, parent)}" for node, parent in below_body)
-    text = f"text()[{place.number}]" if place.several else "text()"
-    written = f"/body/{fragment}/body{steps}/{text}.{place.offset}"
+    return f"/body/{fragment}/body{steps}"
+
+
+def _written(text: str) -> XPointer:
     try:
-        return XPointer(written)
+        return XPointer(text)
     except ParseError as error:
-        raise UnformattableError(f"An element name has no xpointer form: {written!r}") from error
+        raise UnformattableError(f"An element name has no xpointer form: {text!r}") from error
 
 
 def _step(element: Element, parent: Element) -> str:

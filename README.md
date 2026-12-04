@@ -10,6 +10,7 @@ from crossbill_location.xpoint import (
     XPointer,
     XPointerRange,
     format,
+    format_element,
     format_range,
     resolve,
     resolve_range,
@@ -31,6 +32,7 @@ span.matches(highlight_text)  # True when the texts match, ignoring whitespace
 
 str(format(found.value))  # "/body/DocFragment[3]/body/p[2]/text().14"; raises UnformattableError
 format_range(span)  # XPointerRange(start, end), each end moved into visible text if outside it
+format_element(point)  # "/body/DocFragment[3]/body/p[2]" for a point where an element starts
 
 book.point_at(span.start.offset)  # the point directly before the character at that offset
 ```
@@ -64,6 +66,8 @@ found.confidence  # Confidence.APPROXIMATE when the document has no such element
 The path names a spine document as a Locator's `href` does. A fragment names the first element with that `id`, or else the first `<a>` with that `name`. Without a fragment, or with one the document lacks, the point is the start of the document's `body`.
 
 `format` writes the xpointer KOReader writes. A point outside visible text, such as on an image or between paragraphs, moves to the start of the next text in its spine document, or to the end of the previous text when none follows.
+
+`format_element` writes the path to an element without a text position, for a point directly before the element's first content. It needs no visible text, so it also works in a document that holds only an image. Any other point raises `UnformattableError`.
 
 An offset counts the text a reader sees: whitespace runs collapse to one character, text in `pre` counts as written, `<br>` counts one, and images and invisible characters such as the soft hyphen count zero. A change that can move any offset is a major version.
 
