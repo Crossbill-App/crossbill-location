@@ -51,6 +51,18 @@ readium.format(point)  # an empty highlight between the text before and after th
 
 `resolve` and `resolve_range` search for `text.highlight` in the rendered text of the spine document that `href` names, comparing as `span.matches` does. `text.before` and `text.after` decide between several occurrences. An empty highlight is a caret where `before` ends, or where `after` starts. A Locator without text resolves by its progression. A quote that is not in the document raises `UnresolvedError`; there is no fuzzy matching. `href` is the spine item's container path, percent-encoded or literal, with any fragment, query or leading `/` dropped.
 
+The `href` module resolves a link into the book, as a table of contents writes one:
+
+```python
+from crossbill_location import href
+
+found = href.resolve(book, "OEBPS/Text/ch3.xhtml#sec2")  # raises UnresolvedError
+found.value.offset  # where the element with id "sec2" starts
+found.confidence  # Confidence.APPROXIMATE when the document has no such element
+```
+
+The path names a spine document as a Locator's `href` does. A fragment names the first element with that `id`, or else the first `<a>` with that `name`. Without a fragment, or with one the document lacks, the point is the start of the document's `body`.
+
 `format` writes the xpointer KOReader writes. A point outside visible text, such as on an image or between paragraphs, moves to the start of the next text in its spine document, or to the end of the previous text when none follows.
 
 An offset counts the text a reader sees: whitespace runs collapse to one character, text in `pre` counts as written, `<br>` counts one, and images and invisible characters such as the soft hyphen count zero. A change that can move any offset is a major version.
