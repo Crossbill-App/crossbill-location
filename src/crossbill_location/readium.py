@@ -3,7 +3,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Self, cast
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 from crossbill_location._hub import Book, ParsedBook, Point, Span, parsed, tree_point
 from crossbill_location._match import (
@@ -149,7 +149,7 @@ def resolve_range(book: Book, locator: Locator) -> Resolved[Span]:
     progression.
     """
     parsed_book = parsed(book)
-    document = _Document(parsed_book, _spine_index(parsed_book, locator.href), locator.href)
+    document = _Document(parsed_book, parsed_book.document_named(locator.href)[0], locator.href)
     text = locator.text
     before, highlight, after = (
         _SURROGATES.sub("", part or "") for part in (text.before, text.highlight, text.after)
@@ -256,19 +256,6 @@ class _Document:
 
 def _confidence(found: Found) -> Confidence:
     return Confidence.EXACT if found.only else Confidence.AMBIGUOUS
-
-
-def _spine_index(book: ParsedBook, href: str) -> int:
-    """The spine document an href names by its container path, percent-encoded or not."""
-    path = href.split("#", 1)[0].split("?", 1)[0].lstrip("/")
-    paths = [resource.path for resource in book.resources]
-    for candidate in (unquote(path), path):
-        if candidate in paths:
-            spine_index = paths.index(candidate)
-            if book.documents[spine_index] is None:
-                raise UnresolvedError(f"{href}: spine item {spine_index + 1} is not a document")
-            return spine_index
-    raise UnresolvedError(f"{href}: no spine item has this container path")
 
 
 def _selector(element: Element) -> str:

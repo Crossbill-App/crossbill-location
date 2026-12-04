@@ -3,12 +3,13 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NewType, NoReturn, final
+from urllib.parse import unquote
 
 from crossbill_location._epub import SpineItem, read_spine
 from crossbill_location._match import same_text
 from crossbill_location._offsets import OffsetIndex
 from crossbill_location._parse import parse_document
-from crossbill_location._result import EpubError
+from crossbill_location._result import EpubError, UnresolvedError
 from crossbill_location._tree import (
     Boundary,
     Element,
@@ -182,6 +183,24 @@ class ParsedBook(Book):
         if root is None:
             raise ValueError(f"Spine item {spine_index} is not a document")
         return TreePoint(self, spine_index, start_boundary(root))
+
+    def document_named(self, href: str) -> tuple[int, Element]:
+        """The spine document an href names by its container path, and its spine index.
+
+        The path is percent-decoded first and else literal, after dropping a fragment, a
+        query and a leading slash. Of several listings of one file it is the first.
+        Raises UnresolvedError when no spine item has the path or the item is not a document.
+        """
+        path = href.split("#", 1)[0].split("?", 1)[0].lstrip("/")
+        paths = [resource.path for resource in self.resources]
+        for candidate in (unquote(path), path):
+            if candidate in paths:
+                spine_index = paths.index(candidate)
+                document = self.documents[spine_index]
+                if document is None:
+                    raise UnresolvedError(f"{href}: spine item {spine_index + 1} is not a document")
+                return spine_index, document
+        raise UnresolvedError(f"{href}: no spine item has this container path")
 
     def document_range(self, spine_index: int) -> tuple[Offset, Offset]:
         """The offsets where a spine document starts and ends.

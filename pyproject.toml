@@ -86,7 +86,7 @@ id = "layers"
 name = "Independent codecs over hub over offsets and matching over readers, shared basics at the bottom"
 type = "layers"
 layers = [
-  "crossbill_location.xpoint | crossbill_location.readium",
+  "crossbill_location.xpoint | crossbill_location.readium | crossbill_location.href",
   "crossbill_location._hub",
   "crossbill_location._offsets | crossbill_location._match",
   "crossbill_location._epub | crossbill_location._parse | crossbill_location._tree",
@@ -97,7 +97,11 @@ layers = [
 id = "codecs-use-the-hub"
 name = "A codec reaches the book only through the hub"
 type = "forbidden"
-source_modules = ["crossbill_location.xpoint", "crossbill_location.readium"]
+source_modules = [
+  "crossbill_location.xpoint",
+  "crossbill_location.readium",
+  "crossbill_location.href",
+]
 forbidden_modules = [
   "crossbill_location._epub",
   "crossbill_location._parse",
@@ -131,6 +135,7 @@ type = "forbidden"
 source_modules = [
   "crossbill_location.xpoint",
   "crossbill_location.readium",
+  "crossbill_location.href",
   "crossbill_location._hub",
   "crossbill_location._offsets",
   "crossbill_location._match",
