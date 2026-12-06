@@ -1,6 +1,6 @@
 # crossbill-location
 
-A Python library that takes an EPUB as bytes and answers position questions about it, such as resolving a KOReader xpointer or computing a character offset. It is part of Crossbill but does not depend on the Crossbill application.
+A Python library that takes an EPUB as bytes and answers position questions about it, such as resolving a KOReader xpointer,computing a character offsets from beginning of the book and doing conversions between Xpoint and Readium locators.
 
 ## Usage
 
