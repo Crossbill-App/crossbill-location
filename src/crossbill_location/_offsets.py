@@ -243,6 +243,17 @@ class OffsetIndex:
     def length(self) -> int:
         return len(self._text)
 
+    @property
+    def block_edges(self) -> tuple[int, ...]:
+        """The breaks between two characters of the book, in order."""
+        return tuple(edge for edge in self._breaks if 0 < edge < self.length)
+
+    @property
+    def document_edges(self) -> tuple[int, ...]:
+        """The offsets between two characters of different spine documents, in order."""
+        starts = {document.start for document in self._documents if document is not None}
+        return tuple(sorted(start for start in starts if 0 < start < self.length))
+
     def offset_of(self, spine_index: int, boundary: Boundary) -> int:
         """Raises ValueError when the boundary is not a place in that spine document."""
         return self._document(spine_index).offset_of(boundary)

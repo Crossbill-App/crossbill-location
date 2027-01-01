@@ -2,6 +2,14 @@
 
 Versions follow semantic versioning, with one addition: any change that can move an offset in any book is a major version, because callers store offsets and must recompute them when they upgrade.
 
+## 1.5.0 - 2027-01-01
+
+### Added
+
+- `Book.block_edges` and `Book.document_edges` list the offsets between two characters where one or more block edges lie, such as the edge between two paragraphs, and those between two spine documents. Each offset is listed once, in order, and every document edge is also a block edge. The start and the end of the book are not listed.
+
+- `Book.span_at(start, end)` gives the span that holds the characters between two offsets. It ends directly after its last character, so a span that ends where a spine document ends stays in that document, and so does the end `xpoint.format_range` writes for it. With `point_at(end)` as its end, such a span reaches into the next document, and `format_range` raises `UnformattableError` or writes an end in that document. `format_range` still moves an end outside visible text, such as one after a `<br>`, back to the previous visible text.
+
 ## 1.4.0 - 2026-12-04
 
 ### Added

@@ -36,6 +36,9 @@ format_range(span)  # XPointerRange(start, end), each end moved into visible tex
 format_element(point)  # "/body/DocFragment[3]/body/p[2]" for a point where an element starts
 
 book.point_at(span.start.offset)  # the point directly before the character at that offset
+book.span_at(120, 180)  # the span of those characters, ending directly after the last one
+book.block_edges  # the offsets between paragraphs and other blocks
+book.document_edges  # the offsets between spine documents
 ```
 
 The `readium` module reads and writes Readium Locators, as the Web Reader sends them:

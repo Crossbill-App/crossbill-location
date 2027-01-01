@@ -40,6 +40,23 @@ class Book(ABC):
     @abstractmethod
     def length(self) -> Offset: ...
 
+    @property
+    @abstractmethod
+    def block_edges(self) -> tuple[Offset, ...]:
+        """The offsets between two characters where one or more block edges lie, such as
+        the edge between two paragraphs, in order.
+
+        Every document edge is one of them. The start and the end of the book are not.
+        """
+
+    @property
+    @abstractmethod
+    def document_edges(self) -> tuple[Offset, ...]:
+        """The offsets between two characters of different spine documents, in order.
+
+        The start and the end of the book are not among them.
+        """
+
     @abstractmethod
     def point_at(self, offset: Offset) -> "Point":
         """The point directly before the character with that index.
@@ -48,6 +65,17 @@ class Book(ABC):
         book's length it is the end of the book. Raises ValueError for an offset outside
         0 to the book's length, and for every offset of a book whose spine holds no
         document, since such a book has no points.
+        """
+
+    @abstractmethod
+    def span_at(self, start: Offset, end: Offset) -> "Span":
+        """The span that holds exactly the characters from one offset up to another.
+
+        It starts at the point point_at gives and ends directly after its last character,
+        so a span that ends where a spine document ends stays in that document. For two
+        equal offsets both ends are the point point_at gives. Raises ValueError for an
+        offset outside 0 to the book's length, for an end before the start, and for a book
+        whose spine holds no document.
         """
 
 
@@ -148,6 +176,14 @@ class ParsedBook(Book):
     def length(self) -> Offset:
         return Offset(self.index.length)
 
+    @property
+    def block_edges(self) -> tuple[Offset, ...]:
+        return tuple(Offset(edge) for edge in self.index.block_edges)
+
+    @property
+    def document_edges(self) -> tuple[Offset, ...]:
+        return tuple(Offset(edge) for edge in self.index.document_edges)
+
     def point_at(self, offset: int) -> "TreePoint":
         _check_offset(offset, self.length)
         if offset == self.length:
@@ -164,6 +200,11 @@ class ParsedBook(Book):
         _check_offset(offset, self.length - 1)
         spine_index, _, after = self.index.around(offset)
         return TreePoint(self, spine_index, after)
+
+    def span_at(self, start: int, end: int) -> Span:
+        first = self.point_at(start)
+        _check_offset(end, self.length, lowest=start)
+        return Span(first, first if start == end else self.point_after(end - 1))
 
     def point_in_document(self, spine_index: int, offset: int) -> "TreePoint":
         """The point at an offset of a spine document that lies in that document.

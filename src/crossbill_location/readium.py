@@ -217,10 +217,7 @@ class _Document:
 
     def quote(self, highlight: str, before: str, after: str) -> Resolved[Span]:
         found = self._find(highlight, before, after)
-        span = Span(
-            self._book.point_at(self._start + found.start),
-            self._book.point_after(self._start + found.end - 1),
-        )
+        span = self._book.span_at(self._start + found.start, self._start + found.end)
         return Resolved(span, _confidence(found))
 
     def caret(self, anchor: str, following: str, *, forward: bool) -> Resolved[Span]:
