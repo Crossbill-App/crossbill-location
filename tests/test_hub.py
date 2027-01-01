@@ -45,7 +45,14 @@ def test_unreadable_archive_raises_epub_error() -> None:
 
 
 def test_public_book_and_point_types_expose_no_tree() -> None:
-    assert public_names(Book) == {"from_bytes", "length", "point_at"}
+    assert public_names(Book) == {
+        "block_edges",
+        "document_edges",
+        "from_bytes",
+        "length",
+        "point_at",
+        "span_at",
+    }
     assert public_names(Point) == {"book", "offset"}
 
 
@@ -55,7 +62,18 @@ def test_book_the_library_did_not_make_raises_type_error() -> None:
         def length(self) -> Offset:
             return Offset(0)
 
+        @property
+        def block_edges(self) -> tuple[Offset, ...]:
+            return ()
+
+        @property
+        def document_edges(self) -> tuple[Offset, ...]:
+            return ()
+
         def point_at(self, offset: Offset) -> Point:
+            raise NotImplementedError
+
+        def span_at(self, start: Offset, end: Offset) -> Span:
             raise NotImplementedError
 
     foreign = ForeignBook()
